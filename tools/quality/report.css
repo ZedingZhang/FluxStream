@@ -1,0 +1,29 @@
+* {box-sizing: border-box}
+body {margin: 0; background: #f2f5f7; color: #173146; font: 15px/1.65 "Segoe UI","Microsoft YaHei",sans-serif}
+header {color: #edf9fb; background: #12283d; padding: 38px max(5vw, (100vw - 1200px)/2)}
+header div {font-size: 13px; font-weight: 650; letter-spacing: .1em; color: #84e1d6}
+h1 {font-size: clamp(24px,3vw,36px); line-height: 1.35; margin: 14px 0 10px}
+h2 {font-size: 22px; margin: 0 0 8px}
+h3 {font-size: 16px; margin: 20px 0 8px}
+p {margin: 6px 0}
+main {width: min(90vw,1200px); margin: 25px auto 50px}
+section {background: white; border: 1px solid #d7e2eb; border-radius: 10px; padding: clamp(16px,2.5vw,30px); margin-bottom: 20px}
+.note, footer {color: #486275; font-size: 14px}
+footer {overflow-wrap: anywhere; padding: 10px}
+.scroll {overflow: auto; margin-top: 12px}
+img {display: block}
+#fit {accent-color: #06695c; width: 16px; height: 16px; margin: 8px 7px 8px 0; vertical-align: middle}
+label[for=fit] {cursor: pointer; color: #06695c; font-weight: 600}
+#fit:checked ~ .scroll img {max-width: 100%; height: auto}
+table {border-collapse: collapse; text-align: right; width: 100%; font-variant-numeric: tabular-nums; white-space: nowrap}
+td,th {border-bottom: 1px solid #e4ebf0; padding: 8px 12px}
+th {color: #41576e; font-size: 13px; background: #f1f5f8}
+td:first-child,th:first-child {text-align: left; position: sticky; left: 0}
+td:first-child {background: white}
+tr:hover td {background: #f4fafb}
+.bar {display: inline-block; width: 110px; padding: 0 5px; background: linear-gradient(to right,#cdeee9 var(--w),#f3f7f8 var(--w))}
+small {font-size: 12px; color: #12695c; padding: 2px 6px; margin-left: 8px; border-radius: 4px; background: #d9f4ec}
+.ok, summary {color: #06695c; font-weight: 600}
+.warn {color: #a73a16; font-weight: 600}
+summary {cursor: pointer; margin-top: 16px}
+details table {font: 14px/1.4 Consolas,"Microsoft YaHei",monospace; text-align: left; white-space: pre}

@@ -23,10 +23,10 @@ ComPtr<ID3D11Texture2D> bgra_surface(const Device& gpu, UINT width, UINT height)
     return texture;
 }
 
-EncodedStream::EncodedStream(const Device& gpu, const Path& base, EncoderConfig config)
+EncodedStream::EncodedStream(const Device& gpu, const Path& base, EncoderConfig config, DXGI_FORMAT source)
     : base_(base), config_(config), reads_(gpu.reads), initial_(*reads_), encoder_(gpu, config)
 {
-    if (!config.bgra)
+    if (!config.bgra && source == DXGI_FORMAT_B8G8R8A8_UNORM)
         converter_.emplace(gpu, config.width, config.height);
     stream_.exceptions(std::ios::badbit | std::ios::failbit);
     timing_.exceptions(std::ios::badbit | std::ios::failbit);
@@ -58,14 +58,14 @@ void EncodedStream::poll()
         write(*unit);
 }
 
-void EncodedStream::send(ID3D11Texture2D* bgra, std::uint64_t frame, Micros received, bool keyframe,
+void EncodedStream::send(ID3D11Texture2D* image, std::uint64_t frame, Micros received, bool keyframe,
                          std::span<const std::int8_t> qp)
 {
     // Deterministic replay may block. The live caller checks has_space first.
     if (!has_space())
         write(encoder_.receive(true).value());
     const auto start = now_us();
-    auto input = converter_ ? converter_->convert(bgra) : bgra;
+    auto input = converter_ ? converter_->convert(image) : image;
     encoder_.submit(input, frame, keyframe, qp);
     stamps_.push_back({frame, received, start, keyframe});
     ++submitted_;

@@ -26,7 +26,7 @@
 
 ## 当前条件与目标
 
-仓库已实现 Host 自绘画布、WGC 采集、独立预览、NVENC 硬编码、固定选区画质对照和 Viewer 的 D3D11VA 硬解显示。第 4 周打通 VP8 回环，第 5 周在 WebRTC 接入 NVENC，第 6 周用 D3D11VA 硬解并实测 1080p30 和 1080p60，第 7 周实现授权后的画布交互。构建命令见[项目首页](../README.md)，测量口径与结果见[第 1 周采集](week-01.md)、[第 2 周编码](week-02.md)、[第 3 周双进程视频](week-03.md)、[第 4 周 WebRTC 回环](week-04.md)、[第 5 周码率控制](week-05.md)、[第 6 周硬解与延迟](week-06.md)和[第 7 周画布交互](week-07.md)。
+仓库已实现 Host 自绘画布、WGC 采集、独立预览、NVENC 硬编码、固定选区画质对照和 Viewer 的 D3D11VA 硬解显示。第 4 周打通 VP8 回环，第 5 周在 WebRTC 接入 NVENC，第 6 周用 D3D11VA 硬解并实测 1080p30 和 1080p60，第 7 周实现授权后的画布交互，第 8 周完成低码率文字画质对照。构建命令见[项目首页](../README.md)，测量口径与结果见[第 1 周采集](week-01.md)、[第 2 周编码](week-02.md)、[第 3 周双进程视频](week-03.md)、[第 4 周 WebRTC 回环](week-04.md)、[第 5 周码率控制](week-05.md)、[第 6 周硬解与延迟](week-06.md)、[第 7 周画布交互](week-07.md)和[第 8 周离线画质](week-08.md)。
 
 首版针对单台 Windows 11 电脑和支持 H.264 硬件编解码的 NVIDIA 显卡。先实现 Win32 测试窗口，设置界面、系统音频和双机功能后置。
 
@@ -37,7 +37,7 @@
 | 画质 | 1080p30、2 Mbps，相同实际码率下比最强可部署非 AI 基线的 OCR 字符错误率相对改善 ≥10%，背景 SSIM 降幅 ≤0.01 |
 | AI | 计入同卡竞争后视频延迟 p95 增量目标 ≤3 ms。模型超时、加载失败或结果过期仍有画面 |
 
-视频与操作延迟已有同机基准，画质与 AI 目标待验证。若没有达到，交付真实数据和原因分析，明确区分“功能完成”和“性能达标”。实际屏幕发光、跨主机局域网和公网表现不在这些数字的定义内。
+视频与操作延迟已有同机基准，已知文字框的画质收益已在开发组验证，实际模型的画质和推理时延仍待测。若没有达到，交付真实数据和原因分析，明确区分“功能完成”和“性能达标”。实际屏幕发光、跨主机局域网和公网表现不在这些数字的定义内。
 
 ## 开发范围和目录
 
@@ -56,7 +56,7 @@ FluxStream/
 
 ## 快速验证约定
 
-以下命令在已启用 MSVC x64 的项目根目录 PowerShell 中运行。当前 lab 脚本支持 doctor、capture、encoder-probe、qp-check、local-video、rtc-smoke、rate-step、rtc-gpu 和 rtc-interaction。第 8 周起的场景随相应功能逐步实现。
+以下命令在已启用 MSVC x64 的项目根目录 PowerShell 中运行。当前 lab 脚本支持 doctor、capture、encoder-probe、qp-check、local-video、rtc-smoke、rate-step、rtc-gpu、rtc-interaction 和 quality-baseline。
 
 ```powershell
 cmake --preset win-release
@@ -72,6 +72,7 @@ pwsh -File tools/lab.ps1 -Case rtc-smoke
 pwsh -File tools/lab.ps1 -Case rate-step
 pwsh -File tools/lab.ps1 -Case rtc-gpu
 pwsh -File tools/lab.ps1 -Case rtc-interaction
+pwsh -File tools/lab.ps1 -Case quality-baseline
 ```
 
 验证脚本负责启动与关闭测试程序，限制运行时长，将日志和结果保存到 `runs/<run_id>/`。local-video、rtc-smoke、rate-step、rtc-gpu 和 rtc-interaction 场景会启动 Host 和 Viewer 两个独立进程。每周工作结束时保存能运行的版本、环境清单和一次基准。单元测试可以在无桌面环境运行，WGC 与呈现测试需要交互式桌面。
@@ -129,7 +130,7 @@ pwsh -File tools/lab.ps1 -Case rtc-interaction
 
 - [ ] 检查灰阶、红蓝通道、暗部和小字。若目标区域改善没有跟随交换，标记 QP 路线待排查，暂缓模型训练。
 
-实机已检查解码截图与色条。目标区改善随左右交换，且存在背景画质代价。后续在 W08 使用 OCR 和独立背景指标判断训练价值。结果与限制见[第 2 周实测](week-02.md)。
+实机已检查解码截图与色条。目标区改善随左右交换，且存在背景画质代价。[W08](week-08.md) 使用 OCR 和独立背景指标判断训练价值。结果与限制见[第 2 周实测](week-02.md)。
 
 ## 阶段 3 · W03 · 双进程视频闭环
 
@@ -253,15 +254,17 @@ W07 完成[授权交互和 200 次操作回放](week-07.md)。1080p60 同机实�
 
 ### 自动验证
 
-- [ ] `ctest --preset win-release -R "roi_bounds|frame_join|ocr_metric|bitrate_pair" --no-tests=error` 覆盖四角、末行、空文本、缺帧、重复帧与码率超差。
+- [x] `ctest --preset win-release -R "roi_bounds|frame_join|ocr_metric|bitrate_pair" --no-tests=error` 覆盖四角、末行、空文本、缺帧、重复帧与码率超差。
 
 ### 自动化场景验收
 
-- [ ] `pwsh -File tools/lab.ps1 -Case quality-baseline` 按选定路线生成四组编码或两组接收端对照，并测原图识别下限。实际视频码率差超过 3% 的组合须标为不可直接对比。
+- [x] `pwsh -File tools/lab.ps1 -Case quality-baseline` 按选定路线生成四组编码或两组接收端对照，并测原图识别下限。实际视频码率差超过 3% 的组合须标为不可直接对比。
 
 ### 人工验收
 
 - [ ] 查看至少 20 组同帧原尺寸局部裁剪。核对 OCR 所称的改善是否真的保住了小数点、负号和汉字笔画。
+
+[第 8 周实测](week-08.md)已逐组检查 [24 组裁剪](images/quality-crops.png)，保留了中文退步和负号漏读的例子，人工验收留待使用者确认。在 2 Mbps 下，已知文字框相对 Sobel −3 降低了 19.27% 的 CER，背景 SSIM 下降 0.00103，关键误读减少。W09 继续验证发送端文字分割。
 
 ## 阶段 8 · W09–10 · 训练与实时推理
 

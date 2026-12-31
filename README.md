@@ -2,6 +2,8 @@
 
 Windows 低延迟远程桌面项目，探索 GPU 视频加速和低码率下的文字保真。
 
+**第 8 周完成低码率画质对照。** 在自绘开发组的 1080p30、2 Mbps 实验中，已知文字框将最强非 AI 基线的字符错误率从 **14.91%** 降至 **12.03%**，相对降低 **19.27%**。这支持下一步验证发送端文字分割，实际模型效果仍待测试。[查看 24 组同帧裁剪与全部结果](docs/week-08.md)。
+
 **第 7 周已实现双进程画布交互。** 在同一台电脑上，Host 采集自己的测试窗口，Viewer 收到 H.264 视频后可以点击、拖动和键入。控制默认关闭，由 Host 本地授权。RTX 3060 的 1080p60 回环测试中，200 次点击全部执行并显示，重复和超时均为 0，输入到首个响应帧提交的 p95 为 **39.423 ms**。[查看操作延迟和逐次记录](docs/week-07.md)。
 
 ![Viewer 解码的画面显示两个孔之间的拖动标线、画布响应编号及键入文字](docs/images/rtc-interaction-viewer.png)
@@ -13,7 +15,7 @@ Windows 低延迟远程桌面项目，探索 GPU 视频加速和低码率下的�
 | `--rtc` | 自绘测试源 → 软件 VP8 → WebRTC / UDP 回环 → 软件解码 | 验证建连、媒体和控制应答，目标 720p30 |
 | `--local-video` | WGC → NVENC H.264 → 本机管道 → D3D11VA | [第 3 周硬件编解码对照](docs/week-03.md)，支持 720p30，另有 1080p30 / 60 对照 |
 
-四种模式都只展示程序自己的测试画布。仅 `--rtc-gpu` 支持操作画布，程序不会向其他应用注入键鼠输入。第 8–12 周将开展低码率文字保真实验。
+四种模式都只展示程序自己的测试画布。仅 `--rtc-gpu` 支持操作画布，程序不会向其他应用注入键鼠输入。低码率实验由独立的离线命令运行。
 
 ## 构建与运行
 
@@ -30,6 +32,8 @@ cmake --preset win-release
 cmake --build --preset win-release
 ctest --preset win-release
 ```
+
+首次执行完整 CTest 会自动准备画质测试依赖，下载约 93 MiB 到 `out/tools/quality/`。嵌入式 Python 和各安装包的版本与 SHA-256 见[依赖清单](deps.lock.json)，解包后识别模型的 SHA-256 见[画质预设](presets/quality-baseline.json)。安装过程只写入项目目录，不改系统 PATH。画质单测需要 Windows 的微软雅黑、Consolas、Arial 和 Segoe UI 字体。
 
 ### 启动 WebRTC 演示
 
@@ -72,6 +76,15 @@ Viewer 等待 Host 最长约 10 秒。任意一端按 `Esc` 或关闭窗口后�
 单独运行 `Host.exe` 可打开第 1 周的本机预览。拖动画布、遮挡源窗口或调整预览大小可检查采集范围与等比缩放。
 
 ## 诊断与验收
+
+### 低码率文字画质
+
+```powershell
+ctest --preset win-release -R "roi_bounds|frame_join|ocr_metric|bitrate_pair" --no-tests=error
+pwsh -NoProfile -File tools/lab.ps1 -Case quality-baseline
+```
+
+完整实验需要可用的 NVENC 和至少 24 GiB 空间，首次运行会准备固定版本的 FFmpeg。脚本离线生成 1080p30 测试图，分别在 2 和 4 Mbps 下测普通编码、原生空间 AQ、Sobel 与已知文字框。结束后打开 `runs/<run_id>/report.html` 查看实际码率、逐组 OCR 错误率、背景画质和原尺寸裁剪。详见[场景与决策规则](presets/README.md)。
 
 ### 画布操作回放
 
@@ -143,6 +156,7 @@ pwsh -NoProfile -File tools/lab.ps1 -Case capture
 
 日常检查可运行 15 秒，30 秒的压力测试切换 120 次源窗口尺寸，完整验收默认 180 秒。运行期间保持桌面解锁，并让脚本自动移动、缩放、最小化和恢复两个窗口。测试只截取本程序的画面。结果写入独立的 `runs/<run_id>/`，不会进入版本控制。
 
+- [第 8 周低码率文字评测](docs/week-08.md)记录实测码率配对、文字可读性、画质代价与 AI 路线选择。
 - [第 7 周画布控制与响应](docs/week-07.md)说明输入协议、授权范围和 200 次点击的测量方法。
 - [第 6 周 GPU 视频与延迟](docs/week-06.md)对照硬解后的帧率、延迟分布与抖动缓冲。
 - [第 5 周 H.264 码率控制](docs/week-05.md)对照预算、编码目标和实际输出，给出暂停及恢复记录。
@@ -161,4 +175,4 @@ pwsh -NoProfile -File tools/lab.ps1 -Case capture
 | 第 4–7 周 | WebRTC 回环传输、测试画布交互 | 验证实际媒体路径，测量输入到响应帧的时间 |
 | 第 8–12 周 | 文字区域检测、编码质量分配和对照评测 | 在相同实际码率下对比字符错误率、背景画质与延迟 |
 
-先用已知文字位置验证区域编码的效果，再决定是否引入 TensorRT 模型。技术设计里的性能数字是研发目标。
+已用已知文字位置验证了区域编码的潜在收益。第 9 周将训练文字分割模型，第 10 周再验证 TensorRT 异步推理和回退行为。

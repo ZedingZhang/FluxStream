@@ -1,7 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [ValidateSet('doctor', 'capture', 'encoder-probe', 'qp-check', 'local-video', 'rtc-smoke', 'rate-step', 'rtc-gpu', 'rtc-interaction')] [string]$Case = 'doctor',
+    [ValidateSet('doctor', 'capture', 'encoder-probe', 'qp-check', 'local-video', 'rtc-smoke', 'rate-step', 'rtc-gpu', 'rtc-interaction', 'quality-baseline')] [string]$Case = 'doctor',
     [ValidateRange(15, 600)] [int]$Seconds = 180,
     [ValidateRange(10, 120)] [int]$ResizeCount = 10,
     [uint32]$Seed = 1337
@@ -173,9 +173,9 @@ if ($Case -eq 'rtc-gpu') {
     }
     if (!$PSBoundParameters.ContainsKey('Seconds')) { $Seconds = 30 }
 }
-if ($Case -in 'rtc-smoke','rate-step','rtc-interaction' -and ($PSBoundParameters.ContainsKey('ResizeCount') -or
+if ($Case -in 'rtc-smoke','rate-step','rtc-interaction','quality-baseline' -and ($PSBoundParameters.ContainsKey('ResizeCount') -or
     $PSBoundParameters.ContainsKey('Seconds') -or $PSBoundParameters.ContainsKey('Seed'))) {
-    throw "$Case uses a fixed RTC sequence. Omit -Seconds, -ResizeCount and -Seed."
+    throw "$Case uses a fixed sequence. Omit -Seconds, -ResizeCount and -Seed."
 }
 if ($Case -eq 'local-video' -and (!(Test-Path -LiteralPath $viewerExe) -or
     $PSBoundParameters.ContainsKey('ResizeCount'))) {
@@ -198,12 +198,18 @@ if (Test-Path -LiteralPath "$build/CMakeCache.txt") {
 }
 $dependencies = Get-Content -LiteralPath "$root/deps.lock.json" -Raw | ConvertFrom-Json
 $videoBin = "$root/out/tools/ffmpeg-$($dependencies.ffmpeg.version)-essentials_build/bin"
+$qualityPython = ''
+if ($Case -eq 'quality-baseline') {
+    $qualityPython = "$root/out/tools/quality/python/python.exe"
+    & "$PSScriptRoot/setup-quality.ps1"
+    if (!(Test-Path -LiteralPath "$videoBin/ffmpeg.exe")) { & "$PSScriptRoot/setup-video.ps1" }
+}
 $tools = [ordered]@{
     msvc   = Get-LabTool cl $cache['CMAKE_CXX_COMPILER']
     sdk_rc = Get-LabTool rc $cache['CMAKE_RC_COMPILER']
     cmake  = Get-LabTool cmake $cache['CMAKE_COMMAND']
     ninja  = Get-LabTool ninja $cache['CMAKE_MAKE_PROGRAM'] '--version'
-    python = Get-LabTool python -Flag '--version' -Fallback @(
+    python = Get-LabTool python $qualityPython -Flag '--version' -Fallback @(
         "$env:LOCALAPPDATA/Programs/Python/Python*/python.exe", "$env:ProgramFiles/Python*/python.exe")
     ffmpeg = Get-LabTool ffmpeg "$videoBin/ffmpeg.exe" -Flag '-version' -Fallback @(
         "$env:SystemDrive/ffmpeg/bin/ffmpeg.exe", "$env:ProgramFiles/ffmpeg/bin/ffmpeg.exe")
@@ -220,7 +226,7 @@ if ($tools.git -and (Test-Path -LiteralPath "$root/.git")) {
 $gpu = Invoke-LabProcess $hostExe @('--diagnose') | ConvertFrom-Json
 $manifest = [ordered]@{
     run_id = $runId; case = $Case; seed = $Seed
-    seconds = switch ($Case) { 'capture' { $Seconds } 'encoder-probe' { 10 } 'qp-check' { 4 } 'local-video' { $Seconds } 'rtc-gpu' { $Seconds } }
+    seconds = switch ($Case) { 'capture' { $Seconds } 'encoder-probe' { 10 } 'qp-check' { 4 } 'local-video' { $Seconds } 'rtc-gpu' { $Seconds } 'quality-baseline' { 120 } }
     resize_count = if ($Case -eq 'capture') { $ResizeCount } else { 0 }
     preset = $preset; build_type = $cache['CMAKE_BUILD_TYPE']; git = $git
     host_sha256 = (Get-FileHash -LiteralPath $hostExe).Hash
@@ -244,6 +250,10 @@ if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction') {
     $tools.clang = @{ version = $dependencies.webrtc_sdk.clang_version }
     foreach ($tool in $tools.Values) { if ($tool) { $tool.Remove('path') } }
 }
+if ($Case -eq 'quality-baseline') {
+    $manifest.trials = 3
+    foreach ($tool in $tools.Values) { if ($tool) { $tool.Remove('path') } }
+}
 $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$runDir/manifest.json" -Encoding utf8
 Write-Host "GPU: $($gpu | ConvertTo-Json -Compress)"
 if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction') {
@@ -264,6 +274,15 @@ if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction') {
     } else {
         Invoke-RtcSmoke
     }
+} elseif ($Case -eq 'quality-baseline') {
+    & $qualityPython -B -X utf8 -u "$PSScriptRoot/quality/baseline.py" `
+        --run $runDir --host $hostExe --ffmpeg "$videoBin/ffmpeg.exe"
+    if ($LASTEXITCODE) { throw "Quality baseline failed. Inspect $runDir" }
+    & $qualityPython -B -X utf8 "$PSScriptRoot/quality/report.py" $runDir
+    if ($LASTEXITCODE) { throw "Quality report failed. Inspect $runDir" }
+    $metrics = Get-Content -LiteralPath "$runDir/metrics.json" -Raw | ConvertFrom-Json
+    if ($metrics.route -eq 'inconclusive') { throw "Quality comparison inconclusive. See $runDir/report.html" }
+    Write-Host "Quality baseline passed ($($metrics.route)). See $runDir/report.html"
 } elseif ($Case -eq 'capture') {
     if (!$gpu.wgc_supported) { throw 'Windows Graphics Capture unavailable' }
     Invoke-LabProcess $hostExe @('--capture-test', $Seconds, $runDir, $Seed, $ResizeCount) ($Seconds + 30)

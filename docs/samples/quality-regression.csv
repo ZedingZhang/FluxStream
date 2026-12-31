@@ -1,0 +1,13 @@
+trial,mode,target_fps,seconds,fps,distinct,source_p95_ms,capture_p95_ms,max_gap_ms,frozen_fraction,cpu_frame_readbacks
+during_scoring,pipe,30,15,29.933,449,42.312,21.186,99.633,0,0
+during_scoring,rtc,30,15,22.8,342,49.952,33.527,2632.579,0.22,0
+during_scoring,pipe,60,15,59.933,899,24.26,14.07,32.986,0,0
+during_scoring,rtc,60,15,59.933,899,23.519,15.328,35.47,0,0
+repeat_during_scoring,pipe,30,15,30,450,31.804,11.417,62.011,0,0
+repeat_during_scoring,rtc,30,15,30,450,28.436,11.08,70.479,0,0
+repeat_during_scoring,pipe,60,15,60,900,26.104,14.743,24.664,0,0
+repeat_during_scoring,rtc,60,15,59.933,899,23.55,13.306,39.723,0,0
+standalone,pipe,30,60,30,1800,47.079,26.974,54.183,0,0
+standalone,rtc,30,60,29.983,1799,45.553,25.961,90.185,0,0
+standalone,pipe,60,60,59.967,3598,28.782,18.654,36.069,0,0
+standalone,rtc,60,60,59.983,3599,22.906,13.938,31.871,0,0

@@ -5,6 +5,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <string_view>
 
 namespace flux {
 
@@ -13,9 +14,10 @@ Microsoft::WRL::ComPtr<ID3D11Texture2D> bgra_surface(const Device& gpu, UINT wid
 // One raw Annex B file and one timing row per emitted access unit.
 class EncodedStream {
 public:
-    EncodedStream(const Device& gpu, const std::filesystem::path& base, EncoderConfig config);
+    EncodedStream(const Device& gpu, const std::filesystem::path& base, EncoderConfig config,
+                  DXGI_FORMAT source = DXGI_FORMAT_B8G8R8A8_UNORM);
     bool has_space() const { return encoder_.can_submit(); }
-    void send(ID3D11Texture2D* bgra, std::uint64_t frame, Micros received, bool keyframe,
+    void send(ID3D11Texture2D* image, std::uint64_t frame, Micros received, bool keyframe,
               std::span<const std::int8_t> qp = {});
     void poll();
     void finish(unsigned overwritten = 0, Micros elapsed = 0);
@@ -62,5 +64,6 @@ private:
 };
 
 void qp_check(const Device& gpu, const std::filesystem::path& directory, unsigned seed);
+void quality_encode(const std::filesystem::path& directory, std::wstring_view mode, unsigned bitrate, unsigned frames);
 
 } // namespace flux

@@ -47,6 +47,7 @@ if(WIN32)
         apps/host/local_video.cpp
         apps/host/rtc_capture.cpp
         apps/host/qp_lab.cpp
+        apps/host/quality_lab.cpp
         apps/host/lab.cpp
         src/capture/window_capture.cpp)
     target_include_directories(Host PRIVATE "${nv_dir}")
@@ -102,6 +103,18 @@ if(BUILD_TESTING)
         endforeach()
     endif()
     find_program(PWSH_EXECUTABLE pwsh)
+    if(PWSH_EXECUTABLE AND WIN32)
+        add_test(NAME quality_runtime COMMAND "${PWSH_EXECUTABLE}" -NoProfile -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/setup-quality.ps1")
+        set_tests_properties(quality_runtime PROPERTIES FIXTURES_SETUP quality_env TIMEOUT 900)
+        foreach(test IN ITEMS roi_bounds frame_join ocr_metric bitrate_pair)
+            # Resolve Python at test time, after the fixture has installed it.
+            add_test(NAME ${test} COMMAND "${CMAKE_COMMAND}" -E env
+                "${CMAKE_CURRENT_SOURCE_DIR}/out/tools/quality/python/python.exe" -B -X utf8
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/quality.py" "Quality.test_${test}")
+            set_tests_properties(${test} PROPERTIES FIXTURES_REQUIRED quality_env TIMEOUT 45)
+        endforeach()
+    endif()
     if(PWSH_EXECUTABLE)
         add_test(NAME input_metrics COMMAND "${PWSH_EXECUTABLE}" -NoProfile -File
                  "${CMAKE_CURRENT_SOURCE_DIR}/tests/input_metrics.ps1")

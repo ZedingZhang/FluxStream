@@ -1,0 +1,120 @@
+{
+  "reference": {
+    "errors": 452,
+    "characters": 25620,
+    "critical_errors": 79,
+    "critical": 5353,
+    "cer": 0.017642466822794692,
+    "ssim": 1.0,
+    "text_mse": 0.0,
+    "samples": 240
+  },
+  "source_by_category": {
+    "cad": {
+      "errors": 74,
+      "characters": 4165,
+      "critical_errors": 0,
+      "critical": 2005,
+      "cer": 0.017767106842737093,
+      "ssim": 1.0,
+      "text_mse": 0.0,
+      "samples": 60
+    },
+    "code": {
+      "errors": 230,
+      "characters": 9006,
+      "critical_errors": 79,
+      "critical": 2147,
+      "cer": 0.02553852986897624,
+      "ssim": 1.0,
+      "text_mse": 0.0,
+      "samples": 60
+    },
+    "mixed": {
+      "errors": 131,
+      "characters": 7182,
+      "critical_errors": 0,
+      "critical": 1201,
+      "cer": 0.01824004455583403,
+      "ssim": 1.0,
+      "text_mse": 0.0,
+      "samples": 60
+    },
+    "zh": {
+      "errors": 17,
+      "characters": 5267,
+      "critical_errors": 0,
+      "critical": 0,
+      "cer": 0.0032276438200113918,
+      "ssim": 1.0,
+      "text_mse": 0.0,
+      "samples": 60
+    }
+  },
+  "source_ok": true,
+  "budgets": [
+    {
+      "target": 2000000,
+      "max_gap": 0.008726884696506138,
+      "comparable": true,
+      "baseline": "sobel-3",
+      "oracle": "oracle-5",
+      "passed": true,
+      "comparisons": [
+        {
+          "method": "oracle-3",
+          "relative_gain": 0.1285676878764075,
+          "background_drop": -0.0003162540161590899,
+          "critical_delta": -612,
+          "passed": true
+        },
+        {
+          "method": "oracle-2",
+          "relative_gain": 0.07593610892903913,
+          "background_drop": -0.0011594571495739947,
+          "critical_delta": -459,
+          "passed": false
+        },
+        {
+          "method": "oracle-5",
+          "relative_gain": 0.19272060748887143,
+          "background_drop": 0.0010340906361966384,
+          "critical_delta": -954,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "target": 4000000,
+      "max_gap": 0.0017393396261456506,
+      "comparable": true,
+      "baseline": "sobel-2",
+      "oracle": "oracle-5",
+      "passed": true,
+      "comparisons": [
+        {
+          "method": "oracle-3",
+          "relative_gain": 0.057556378323796786,
+          "background_drop": 0.0006264099839513593,
+          "critical_delta": -246,
+          "passed": false
+        },
+        {
+          "method": "oracle-2",
+          "relative_gain": 0.05217098619993277,
+          "background_drop": -0.00010824025348454835,
+          "critical_delta": -213,
+          "passed": false
+        },
+        {
+          "method": "oracle-5",
+          "relative_gain": 0.1194883877482329,
+          "background_drop": 0.0009178319270150004,
+          "critical_delta": -405,
+          "passed": true
+        }
+      ]
+    }
+  ],
+  "route": "sender_roi"
+}

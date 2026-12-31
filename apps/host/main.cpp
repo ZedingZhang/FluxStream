@@ -224,9 +224,11 @@ int wmain(int argc, wchar_t** argv)
     if (argc != 1 && !(argc == 2 && command == L"--diagnose") &&
         !((argc == 3 || argc == 4 || argc == 6 || argc == 7) && command == L"--local-video") &&
         !(argc == 4 && (command == L"--encoder-probe" || command == L"--qp-check")) &&
+        !(argc == 6 && command == L"--quality-encode") &&
         !((argc == 5 || argc == 6) && command == L"--capture-test")) {
         std::puts("Host [--version | --diagnose | --capture-test SECONDS DIRECTORY SEED [RESIZES] | "
                   "--encoder-probe DIRECTORY SEED | --qp-check DIRECTORY SEED | "
+                  "--quality-encode DIRECTORY plain|aq|sobel|oracle BPS FRAMES | "
                   "--local-video NAME [720|1080 [DIRECTORY SEED [30|60]]] | --rtc NAME [DIRECTORY [--snapshot]] | "
                   "--rtc-h264 NAME [DIRECTORY [--snapshot]] | --rtc-gpu NAME 30|60 [DIRECTORY [--snapshot]]]");
         return command == L"--help" ? 0 : 2;
@@ -234,6 +236,10 @@ int wmain(int argc, wchar_t** argv)
     try {
         winrt::check_bool(SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2));
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
+        if (command == L"--quality-encode") {
+            quality_encode(argv[2], argv[3], number(argv[4]), number(argv[5]));
+            return 0;
+        }
         const auto gpu = create_device();
         const bool supported = WindowCapture::supported();
         if (command == L"--diagnose") {

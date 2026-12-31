@@ -1,0 +1,1322 @@
+[
+  {
+    "category": "zh",
+    "motion": "still",
+    "frame": 1022,
+    "line": 1,
+    "rect": [
+      64,
+      255,
+      226,
+      275
+    ],
+    "truth": "本次检测使用同一套量具",
+    "ocr": {
+      "reference": {
+        "frame": 1022,
+        "line": 1,
+        "truth": "本次检测使用同一套量具",
+        "prediction": "本次检测使用同一套量具",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 1022,
+        "line": 1,
+        "truth": "本次检测使用同一套量具",
+        "prediction": "本检洲便用同一量具",
+        "errors": 4,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 1022,
+        "line": 1,
+        "truth": "本次检测使用同一套量具",
+        "prediction": "本网指则质用司一套量具",
+        "errors": 5,
+        "critical_errors": 0
+      },
+      "sobel-3": {
+        "frame": 1022,
+        "line": 1,
+        "truth": "本次检测使用同一套量具",
+        "prediction": "本检测便用同一具",
+        "errors": 4,
+        "critical_errors": 0
+      },
+      "oracle-5": {
+        "frame": 1022,
+        "line": 1,
+        "truth": "本次检测使用同一套量具",
+        "prediction": "不次检测使用同一套量具",
+        "errors": 1,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "zh",
+    "motion": "still",
+    "frame": 964,
+    "line": 3,
+    "rect": [
+      464,
+      448,
+      626,
+      467
+    ],
+    "truth": "设备运行稳定，温度正常",
+    "ocr": {
+      "reference": {
+        "frame": 964,
+        "line": 3,
+        "truth": "设备运行稳定，温度正常",
+        "prediction": "设备运行稳定，温度正常",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 964,
+        "line": 3,
+        "truth": "设备运行稳定，温度正常",
+        "prediction": "设备运行稳定，温度正常",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 964,
+        "line": 3,
+        "truth": "设备运行稳定，温度正常",
+        "prediction": "设备运行稳定，温度正常",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "sobel-3": {
+        "frame": 964,
+        "line": 3,
+        "truth": "设备运行稳定，温度正常",
+        "prediction": "设备运行稳定，温度正常",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "oracle-5": {
+        "frame": 964,
+        "line": 3,
+        "truth": "设备运行稳定，温度正常",
+        "prediction": "设事运行福定，温后正常",
+        "errors": 3,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "zh",
+    "motion": "scroll",
+    "frame": 1501,
+    "line": 1,
+    "rect": [
+      464,
+      252,
+      640,
+      271
+    ],
+    "truth": "根据图纸核对轴承安装位置",
+    "ocr": {
+      "reference": {
+        "frame": 1501,
+        "line": 1,
+        "truth": "根据图纸核对轴承安装位置",
+        "prediction": "根据图纸核对轴承安装位置",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 1501,
+        "line": 1,
+        "truth": "根据图纸核对轴承安装位置",
+        "prediction": "理理荣",
+        "errors": 12,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 1501,
+        "line": 1,
+        "truth": "根据图纸核对轴承安装位置",
+        "prediction": "用自能雅与国",
+        "errors": 12,
+        "critical_errors": 0
+      },
+      "sobel-3": {
+        "frame": 1501,
+        "line": 1,
+        "truth": "根据图纸核对轴承安装位置",
+        "prediction": "团格位",
+        "errors": 11,
+        "critical_errors": 0
+      },
+      "oracle-5": {
+        "frame": 1501,
+        "line": 1,
+        "truth": "根据图纸核对轴承安装位置",
+        "prediction": "用用川核对轴承安装位司",
+        "errors": 5,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "zh",
+    "motion": "scroll",
+    "frame": 1690,
+    "line": 3,
+    "rect": [
+      464,
+      442,
+      612,
+      461
+    ],
+    "truth": "请按顺序安装限位装置",
+    "ocr": {
+      "reference": {
+        "frame": 1690,
+        "line": 3,
+        "truth": "请按顺序安装限位装置",
+        "prediction": "请按顺序安装限位装置",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 1690,
+        "line": 3,
+        "truth": "请按顺序安装限位装置",
+        "prediction": "请控顺序安装限位装量",
+        "errors": 2,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 1690,
+        "line": 3,
+        "truth": "请按顺序安装限位装置",
+        "prediction": "请接安装证应专",
+        "errors": 7,
+        "critical_errors": 0
+      },
+      "sobel-3": {
+        "frame": 1690,
+        "line": 3,
+        "truth": "请按顺序安装限位装置",
+        "prediction": "请按顺序安装限位装置",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "oracle-5": {
+        "frame": 1690,
+        "line": 3,
+        "truth": "请按顺序安装限位装置",
+        "prediction": "请师房委餐限位装言",
+        "errors": 6,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "zh",
+    "motion": "scroll",
+    "frame": 1160,
+    "line": 5,
+    "rect": [
+      864,
+      688,
+      1026,
+      707
+    ],
+    "truth": "旋转方向与箭头标记一致",
+    "ocr": {
+      "reference": {
+        "frame": 1160,
+        "line": 5,
+        "truth": "旋转方向与箭头标记一致",
+        "prediction": "旋转方向与箭头标记一致",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 1160,
+        "line": 5,
+        "truth": "旋转方向与箭头标记一致",
+        "prediction": "旋转方回与葡头标记一致",
+        "errors": 2,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 1160,
+        "line": 5,
+        "truth": "旋转方向与箭头标记一致",
+        "prediction": "监装古向与箭头标己一致",
+        "errors": 4,
+        "critical_errors": 0
+      },
+      "sobel-3": {
+        "frame": 1160,
+        "line": 5,
+        "truth": "旋转方向与箭头标记一致",
+        "prediction": "旋转应间与葡头标记一致",
+        "errors": 3,
+        "critical_errors": 0
+      },
+      "oracle-5": {
+        "frame": 1160,
+        "line": 5,
+        "truth": "旋转方向与箭头标记一致",
+        "prediction": "旋转方向与箭头标记一致",
+        "errors": 0,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "zh",
+    "motion": "scroll",
+    "frame": 1668,
+    "line": 0,
+    "rect": [
+      464,
+      130,
+      612,
+      148
+    ],
+    "truth": "装配记录需要完整保留",
+    "ocr": {
+      "reference": {
+        "frame": 1668,
+        "line": 0,
+        "truth": "装配记录需要完整保留",
+        "prediction": "装配记录需要完整保留",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 1668,
+        "line": 0,
+        "truth": "装配记录需要完整保留",
+        "prediction": "技配记录需要完些保留",
+        "errors": 2,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 1668,
+        "line": 0,
+        "truth": "装配记录需要完整保留",
+        "prediction": "装配记录幕装完数保普",
+        "errors": 4,
+        "critical_errors": 0
+      },
+      "sobel-3": {
+        "frame": 1668,
+        "line": 0,
+        "truth": "装配记录需要完整保留",
+        "prediction": "装配记录需要完整保留",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "oracle-5": {
+        "frame": 1668,
+        "line": 0,
+        "truth": "装配记录需要完整保留",
+        "prediction": "装配世录需寿完惑保赠",
+        "errors": 4,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "code",
+    "motion": "still",
+    "frame": 1806,
+    "line": 2,
+    "rect": [
+      864,
+      349,
+      1042,
+      371
+    ],
+    "truth": "return x * scale;",
+    "ocr": {
+      "reference": {
+        "frame": 1806,
+        "line": 2,
+        "truth": "return x * scale;",
+        "prediction": "return x * scale;",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 1806,
+        "line": 2,
+        "truth": "return x * scale;",
+        "prediction": "returnxscale;",
+        "errors": 4,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 1806,
+        "line": 2,
+        "truth": "return x * scale;",
+        "prediction": "returnxscaler",
+        "errors": 5,
+        "critical_errors": 1
+      },
+      "sobel-3": {
+        "frame": 1806,
+        "line": 2,
+        "truth": "return x * scale;",
+        "prediction": "returnxscale",
+        "errors": 5,
+        "critical_errors": 1
+      },
+      "oracle-5": {
+        "frame": 1806,
+        "line": 2,
+        "truth": "return x * scale;",
+        "prediction": "return x*scale;",
+        "errors": 2,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "code",
+    "motion": "still",
+    "frame": 1828,
+    "line": 3,
+    "rect": [
+      464,
+      541,
+      762,
+      564
+    ],
+    "truth": "for (int i = 0; i < 3; ++i) {",
+    "ocr": {
+      "reference": {
+        "frame": 1828,
+        "line": 3,
+        "truth": "for (int i = 0; i < 3; ++i) {",
+        "prediction": "for（int i = 0; i < 3; ++i){",
+        "errors": 3,
+        "critical_errors": 1
+      },
+      "plain": {
+        "frame": 1828,
+        "line": 3,
+        "truth": "for (int i = 0; i < 3; ++i) {",
+        "prediction": "for（inti=0；i<3;++i）{",
+        "errors": 12,
+        "critical_errors": 3
+      },
+      "aq": {
+        "frame": 1828,
+        "line": 3,
+        "truth": "for (int i = 0; i < 3; ++i) {",
+        "prediction": "for（inti=0;i<3；++i）{",
+        "errors": 12,
+        "critical_errors": 3
+      },
+      "sobel-3": {
+        "frame": 1828,
+        "line": 3,
+        "truth": "for (int i = 0; i < 3; ++i) {",
+        "prediction": "for（inti=0;i<3;++i）{",
+        "errors": 11,
+        "critical_errors": 2
+      },
+      "oracle-5": {
+        "frame": 1828,
+        "line": 3,
+        "truth": "for (int i = 0; i < 3; ++i) {",
+        "prediction": "for（inti=0；i<3;++i）{",
+        "errors": 12,
+        "critical_errors": 3
+      }
+    }
+  },
+  {
+    "category": "code",
+    "motion": "scroll",
+    "frame": 2401,
+    "line": 7,
+    "rect": [
+      464,
+      1017,
+      642,
+      1040
+    ],
+    "truth": "input[0] = -1.25;",
+    "ocr": {
+      "reference": {
+        "frame": 2401,
+        "line": 7,
+        "truth": "input[0] = -1.25;",
+        "prediction": "input[0] = -1.25;",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 2401,
+        "line": 7,
+        "truth": "input[0] = -1.25;",
+        "prediction": "=",
+        "errors": 16,
+        "critical_errors": 7
+      },
+      "aq": {
+        "frame": 2401,
+        "line": 7,
+        "truth": "input[0] = -1.25;",
+        "prediction": "=",
+        "errors": 16,
+        "critical_errors": 7
+      },
+      "sobel-3": {
+        "frame": 2401,
+        "line": 7,
+        "truth": "input[0] = -1.25;",
+        "prediction": "=",
+        "errors": 16,
+        "critical_errors": 7
+      },
+      "oracle-5": {
+        "frame": 2401,
+        "line": 7,
+        "truth": "input[0] = -1.25;",
+        "prediction": "[0=-1.25;",
+        "errors": 8,
+        "critical_errors": 1
+      }
+    }
+  },
+  {
+    "category": "code",
+    "motion": "scroll",
+    "frame": 2474,
+    "line": 6,
+    "rect": [
+      864,
+      791,
+      1032,
+      809
+    ],
+    "truth": "double scale = 0.05;",
+    "ocr": {
+      "reference": {
+        "frame": 2474,
+        "line": 6,
+        "truth": "double scale = 0.05;",
+        "prediction": "double scale = 0.05;",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 2474,
+        "line": 6,
+        "truth": "double scale = 0.05;",
+        "prediction": "daub1escale=0.05:",
+        "errors": 6,
+        "critical_errors": 2
+      },
+      "aq": {
+        "frame": 2474,
+        "line": 6,
+        "truth": "double scale = 0.05;",
+        "prediction": "dauble scale =a.a5",
+        "errors": 5,
+        "critical_errors": 3
+      },
+      "sobel-3": {
+        "frame": 2474,
+        "line": 6,
+        "truth": "double scale = 0.05;",
+        "prediction": "doublescale=0.05;",
+        "errors": 3,
+        "critical_errors": 0
+      },
+      "oracle-5": {
+        "frame": 2474,
+        "line": 6,
+        "truth": "double scale = 0.05;",
+        "prediction": "duub1escale=0.05;",
+        "errors": 5,
+        "critical_errors": 1
+      }
+    }
+  },
+  {
+    "category": "code",
+    "motion": "scroll",
+    "frame": 2111,
+    "line": 1,
+    "rect": [
+      864,
+      232,
+      1025,
+      252
+    ],
+    "truth": "next = index + 1;",
+    "ocr": {
+      "reference": {
+        "frame": 2111,
+        "line": 1,
+        "truth": "next = index + 1;",
+        "prediction": "next = index + 1;",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 2111,
+        "line": 1,
+        "truth": "next = index + 1;",
+        "prediction": "next=index1;",
+        "errors": 5,
+        "critical_errors": 1
+      },
+      "aq": {
+        "frame": 2111,
+        "line": 1,
+        "truth": "next = index + 1;",
+        "prediction": "next=iex+1;",
+        "errors": 6,
+        "critical_errors": 0
+      },
+      "sobel-3": {
+        "frame": 2111,
+        "line": 1,
+        "truth": "next = index + 1;",
+        "prediction": "ex±=index；",
+        "errors": 9,
+        "critical_errors": 3
+      },
+      "oracle-5": {
+        "frame": 2111,
+        "line": 1,
+        "truth": "next = index + 1;",
+        "prediction": "next=index+1;",
+        "errors": 4,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "code",
+    "motion": "scroll",
+    "frame": 2031,
+    "line": 6,
+    "rect": [
+      464,
+      843,
+      662,
+      866
+    ],
+    "truth": "auto total = x + y;",
+    "ocr": {
+      "reference": {
+        "frame": 2031,
+        "line": 6,
+        "truth": "auto total = x + y;",
+        "prediction": "auto total = x + y;",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 2031,
+        "line": 6,
+        "truth": "auto total = x + y;",
+        "prediction": "auto total =x+ yi",
+        "errors": 3,
+        "critical_errors": 1
+      },
+      "aq": {
+        "frame": 2031,
+        "line": 6,
+        "truth": "auto total = x + y;",
+        "prediction": "auto total=x+yi",
+        "errors": 5,
+        "critical_errors": 1
+      },
+      "sobel-3": {
+        "frame": 2031,
+        "line": 6,
+        "truth": "auto total = x + y;",
+        "prediction": "auto total=x+ y;",
+        "errors": 3,
+        "critical_errors": 0
+      },
+      "oracle-5": {
+        "frame": 2031,
+        "line": 6,
+        "truth": "auto total = x + y;",
+        "prediction": "auto total =x+yi",
+        "errors": 4,
+        "critical_errors": 1
+      }
+    }
+  },
+  {
+    "category": "cad",
+    "motion": "still",
+    "frame": 2822,
+    "line": 2,
+    "rect": [
+      766,
+      414,
+      849,
+      430
+    ],
+    "truth": "183.50 ±0.02",
+    "ocr": {
+      "reference": {
+        "frame": 2822,
+        "line": 2,
+        "truth": "183.50 ±0.02",
+        "prediction": "183.50 ±0.02",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 2822,
+        "line": 2,
+        "truth": "183.50 ±0.02",
+        "prediction": "183.50±002",
+        "errors": 2,
+        "critical_errors": 1
+      },
+      "aq": {
+        "frame": 2822,
+        "line": 2,
+        "truth": "183.50 ±0.02",
+        "prediction": "",
+        "errors": 12,
+        "critical_errors": 7
+      },
+      "sobel-3": {
+        "frame": 2822,
+        "line": 2,
+        "truth": "183.50 ±0.02",
+        "prediction": "动2",
+        "errors": 11,
+        "critical_errors": 7
+      },
+      "oracle-5": {
+        "frame": 2822,
+        "line": 2,
+        "truth": "183.50 ±0.02",
+        "prediction": "183.50±0.02",
+        "errors": 1,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "cad",
+    "motion": "still",
+    "frame": 2706,
+    "line": 0,
+    "rect": [
+      466,
+      139,
+      536,
+      155
+    ],
+    "truth": "L = 267.50",
+    "ocr": {
+      "reference": {
+        "frame": 2706,
+        "line": 0,
+        "truth": "L = 267.50",
+        "prediction": "L = 267.50",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 2706,
+        "line": 0,
+        "truth": "L = 267.50",
+        "prediction": "L=267.50",
+        "errors": 2,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 2706,
+        "line": 0,
+        "truth": "L = 267.50",
+        "prediction": "L=25760",
+        "errors": 5,
+        "critical_errors": 1
+      },
+      "sobel-3": {
+        "frame": 2706,
+        "line": 0,
+        "truth": "L = 267.50",
+        "prediction": "L=267.50",
+        "errors": 2,
+        "critical_errors": 0
+      },
+      "oracle-5": {
+        "frame": 2706,
+        "line": 0,
+        "truth": "L = 267.50",
+        "prediction": "L=267.50",
+        "errors": 2,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "cad",
+    "motion": "scroll",
+    "frame": 3301,
+    "line": 2,
+    "rect": [
+      766,
+      329,
+      861,
+      347
+    ],
+    "truth": "32.00 ±0.01",
+    "ocr": {
+      "reference": {
+        "frame": 3301,
+        "line": 2,
+        "truth": "32.00 ±0.01",
+        "prediction": "32.00 ±0.01",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 3301,
+        "line": 2,
+        "truth": "32.00 ±0.01",
+        "prediction": "",
+        "errors": 11,
+        "critical_errors": 8
+      },
+      "aq": {
+        "frame": 3301,
+        "line": 2,
+        "truth": "32.00 ±0.01",
+        "prediction": "二",
+        "errors": 11,
+        "critical_errors": 8
+      },
+      "sobel-3": {
+        "frame": 3301,
+        "line": 2,
+        "truth": "32.00 ±0.01",
+        "prediction": "",
+        "errors": 11,
+        "critical_errors": 8
+      },
+      "oracle-5": {
+        "frame": 3301,
+        "line": 2,
+        "truth": "32.00 ±0.01",
+        "prediction": "32.00±0.01",
+        "errors": 1,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "cad",
+    "motion": "scroll",
+    "frame": 2982,
+    "line": 1,
+    "rect": [
+      166,
+      233,
+      242,
+      249
+    ],
+    "truth": "10.50 ±0.05",
+    "ocr": {
+      "reference": {
+        "frame": 2982,
+        "line": 1,
+        "truth": "10.50 ±0.05",
+        "prediction": "10.50 ±0.05",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 2982,
+        "line": 1,
+        "truth": "10.50 ±0.05",
+        "prediction": "10:50±005",
+        "errors": 3,
+        "critical_errors": 2
+      },
+      "aq": {
+        "frame": 2982,
+        "line": 1,
+        "truth": "10.50 ±0.05",
+        "prediction": "10 50±0.05",
+        "errors": 2,
+        "critical_errors": 1
+      },
+      "sobel-3": {
+        "frame": 2982,
+        "line": 1,
+        "truth": "10.50 ±0.05",
+        "prediction": "10.50±0.05",
+        "errors": 1,
+        "critical_errors": 0
+      },
+      "oracle-5": {
+        "frame": 2982,
+        "line": 1,
+        "truth": "10.50 ±0.05",
+        "prediction": "10:50±0.05",
+        "errors": 2,
+        "critical_errors": 1
+      }
+    }
+  },
+  {
+    "category": "cad",
+    "motion": "scroll",
+    "frame": 3243,
+    "line": 4,
+    "rect": [
+      466,
+      552,
+      536,
+      568
+    ],
+    "truth": "-0.015 mm",
+    "ocr": {
+      "reference": {
+        "frame": 3243,
+        "line": 4,
+        "truth": "-0.015 mm",
+        "prediction": "-0.015 mm",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 3243,
+        "line": 4,
+        "truth": "-0.015 mm",
+        "prediction": "",
+        "errors": 9,
+        "critical_errors": 5
+      },
+      "aq": {
+        "frame": 3243,
+        "line": 4,
+        "truth": "-0.015 mm",
+        "prediction": "m",
+        "errors": 8,
+        "critical_errors": 5
+      },
+      "sobel-3": {
+        "frame": 3243,
+        "line": 4,
+        "truth": "-0.015 mm",
+        "prediction": "",
+        "errors": 9,
+        "critical_errors": 5
+      },
+      "oracle-5": {
+        "frame": 3243,
+        "line": 4,
+        "truth": "-0.015 mm",
+        "prediction": "0.015mm",
+        "errors": 2,
+        "critical_errors": 1
+      }
+    }
+  },
+  {
+    "category": "cad",
+    "motion": "scroll",
+    "frame": 3432,
+    "line": 3,
+    "rect": [
+      766,
+      510,
+      840,
+      526
+    ],
+    "truth": "+0.002 mm",
+    "ocr": {
+      "reference": {
+        "frame": 3432,
+        "line": 3,
+        "truth": "+0.002 mm",
+        "prediction": "+0.002 mm",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 3432,
+        "line": 3,
+        "truth": "+0.002 mm",
+        "prediction": "+0.002m",
+        "errors": 2,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 3432,
+        "line": 3,
+        "truth": "+0.002 mm",
+        "prediction": "0002mm",
+        "errors": 3,
+        "critical_errors": 2
+      },
+      "sobel-3": {
+        "frame": 3432,
+        "line": 3,
+        "truth": "+0.002 mm",
+        "prediction": "+0.002mm",
+        "errors": 1,
+        "critical_errors": 0
+      },
+      "oracle-5": {
+        "frame": 3432,
+        "line": 3,
+        "truth": "+0.002 mm",
+        "prediction": "+0:002mm",
+        "errors": 2,
+        "critical_errors": 1
+      }
+    }
+  },
+  {
+    "category": "mixed",
+    "motion": "still",
+    "frame": 3722,
+    "line": 1,
+    "rect": [
+      864,
+      224,
+      1003,
+      243
+    ],
+    "truth": "Axis error -0.018",
+    "ocr": {
+      "reference": {
+        "frame": 3722,
+        "line": 1,
+        "truth": "Axis error -0.018",
+        "prediction": "Axis error-0.018",
+        "errors": 1,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 3722,
+        "line": 1,
+        "truth": "Axis error -0.018",
+        "prediction": "AxI ib",
+        "errors": 14,
+        "critical_errors": 5
+      },
+      "aq": {
+        "frame": 3722,
+        "line": 1,
+        "truth": "Axis error -0.018",
+        "prediction": "",
+        "errors": 17,
+        "critical_errors": 5
+      },
+      "sobel-3": {
+        "frame": 3722,
+        "line": 1,
+        "truth": "Axis error -0.018",
+        "prediction": "Ax0.016",
+        "errors": 11,
+        "critical_errors": 1
+      },
+      "oracle-5": {
+        "frame": 3722,
+        "line": 1,
+        "truth": "Axis error -0.018",
+        "prediction": "Axisero-0.01B",
+        "errors": 5,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "mixed",
+    "motion": "still",
+    "frame": 3664,
+    "line": 6,
+    "rect": [
+      864,
+      800,
+      995,
+      818
+    ],
+    "truth": "Pressure 34.8 kPa",
+    "ocr": {
+      "reference": {
+        "frame": 3664,
+        "line": 6,
+        "truth": "Pressure 34.8 kPa",
+        "prediction": "Pressure 34.8 kPa",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 3664,
+        "line": 6,
+        "truth": "Pressure 34.8 kPa",
+        "prediction": "Pressure34.8kPa",
+        "errors": 2,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 3664,
+        "line": 6,
+        "truth": "Pressure 34.8 kPa",
+        "prediction": "Pressure34.8kPa",
+        "errors": 2,
+        "critical_errors": 0
+      },
+      "sobel-3": {
+        "frame": 3664,
+        "line": 6,
+        "truth": "Pressure 34.8 kPa",
+        "prediction": "Pressure34.8 kPa",
+        "errors": 1,
+        "critical_errors": 0
+      },
+      "oracle-5": {
+        "frame": 3664,
+        "line": 6,
+        "truth": "Pressure 34.8 kPa",
+        "prediction": "Pressure34.8kPa",
+        "errors": 2,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "mixed",
+    "motion": "scroll",
+    "frame": 4143,
+    "line": 6,
+    "rect": [
+      864,
+      835,
+      967,
+      851
+    ],
+    "truth": "Sensor ID 0247",
+    "ocr": {
+      "reference": {
+        "frame": 4143,
+        "line": 6,
+        "truth": "Sensor ID 0247",
+        "prediction": "Sensor ID 0247",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 4143,
+        "line": 6,
+        "truth": "Sensor ID 0247",
+        "prediction": "",
+        "errors": 14,
+        "critical_errors": 2
+      },
+      "aq": {
+        "frame": 4143,
+        "line": 6,
+        "truth": "Sensor ID 0247",
+        "prediction": "00247",
+        "errors": 10,
+        "critical_errors": 1
+      },
+      "sobel-3": {
+        "frame": 4143,
+        "line": 6,
+        "truth": "Sensor ID 0247",
+        "prediction": "00247",
+        "errors": 10,
+        "critical_errors": 1
+      },
+      "oracle-5": {
+        "frame": 4143,
+        "line": 6,
+        "truth": "Sensor ID 0247",
+        "prediction": "Sensor ID 0247",
+        "errors": 0,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "mixed",
+    "motion": "scroll",
+    "frame": 3802,
+    "line": 6,
+    "rect": [
+      64,
+      925,
+      183,
+      945
+    ],
+    "truth": "Flow rate 0.52",
+    "ocr": {
+      "reference": {
+        "frame": 3802,
+        "line": 6,
+        "truth": "Flow rate 0.52",
+        "prediction": "Flow rate 0.52",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 3802,
+        "line": 6,
+        "truth": "Flow rate 0.52",
+        "prediction": "Flow rate 0.52",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 3802,
+        "line": 6,
+        "truth": "Flow rate 0.52",
+        "prediction": "Flow rate 0.52",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "sobel-3": {
+        "frame": 3802,
+        "line": 6,
+        "truth": "Flow rate 0.52",
+        "prediction": "Flow rate 0.52",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "oracle-5": {
+        "frame": 3802,
+        "line": 6,
+        "truth": "Flow rate 0.52",
+        "prediction": "Flowrate0.52",
+        "errors": 2,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "mixed",
+    "motion": "scroll",
+    "frame": 4201,
+    "line": 5,
+    "rect": [
+      464,
+      733,
+      577,
+      749
+    ],
+    "truth": "Peak at 19.05 Hz",
+    "ocr": {
+      "reference": {
+        "frame": 4201,
+        "line": 5,
+        "truth": "Peak at 19.05 Hz",
+        "prediction": "Peak at 19.05 Hz",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 4201,
+        "line": 5,
+        "truth": "Peak at 19.05 Hz",
+        "prediction": "",
+        "errors": 16,
+        "critical_errors": 3
+      },
+      "aq": {
+        "frame": 4201,
+        "line": 5,
+        "truth": "Peak at 19.05 Hz",
+        "prediction": "JU",
+        "errors": 16,
+        "critical_errors": 3
+      },
+      "sobel-3": {
+        "frame": 4201,
+        "line": 5,
+        "truth": "Peak at 19.05 Hz",
+        "prediction": "JU",
+        "errors": 16,
+        "critical_errors": 3
+      },
+      "oracle-5": {
+        "frame": 4201,
+        "line": 5,
+        "truth": "Peak at 19.05 Hz",
+        "prediction": "Pak1O5H",
+        "errors": 10,
+        "critical_errors": 2
+      }
+    }
+  },
+  {
+    "category": "mixed",
+    "motion": "scroll",
+    "frame": 3918,
+    "line": 2,
+    "rect": [
+      464,
+      365,
+      610,
+      385
+    ],
+    "truth": "Channel 07 active",
+    "ocr": {
+      "reference": {
+        "frame": 3918,
+        "line": 2,
+        "truth": "Channel 07 active",
+        "prediction": "Channel 07 active",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 3918,
+        "line": 2,
+        "truth": "Channel 07 active",
+        "prediction": "Channel07 active",
+        "errors": 1,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 3918,
+        "line": 2,
+        "truth": "Channel 07 active",
+        "prediction": "Charinel 07 active",
+        "errors": 2,
+        "critical_errors": 0
+      },
+      "sobel-3": {
+        "frame": 3918,
+        "line": 2,
+        "truth": "Channel 07 active",
+        "prediction": "Channel 07 active",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "oracle-5": {
+        "frame": 3918,
+        "line": 2,
+        "truth": "Channel 07 active",
+        "prediction": "Channel07active",
+        "errors": 2,
+        "critical_errors": 0
+      }
+    }
+  }
+]

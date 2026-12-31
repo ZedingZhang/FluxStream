@@ -21,6 +21,7 @@ const GUID codec = NV_ENC_CODEC_H264_GUID;
 const GUID preset = NV_ENC_PRESET_P3_GUID;
 constexpr auto tuning = NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY;
 constexpr unsigned apiVersion = (NVENCAPI_MAJOR_VERSION << 4) | NVENCAPI_MINOR_VERSION;
+constexpr unsigned aqStrength = 8;
 
 bool valid_bitrate(unsigned bitrate)
 {
@@ -111,6 +112,8 @@ void NvEncoder::State::open()
     if (!gpu.device || !gpu.context || !config.width || !config.height || (config.width | config.height) % 2 ||
         !config.fps || config.fps > 1000 || !valid_bitrate(config.bitrate))
         throw std::invalid_argument("Invalid D3D11 encoder configuration");
+    if (config.spatialAq && config.qpMap)
+        throw std::invalid_argument("Spatial AQ and custom QP maps are separate encoder modes");
     dll = LoadLibraryExW(L"nvEncodeAPI64.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!dll)
         winrt::throw_last_error();
@@ -188,10 +191,12 @@ void NvEncoder::State::query_caps(unsigned driver)
         "\"preset_count\":{},\"input_format_count\":{},\"h264\":true,\"high\":true,\"p3\":true,"
         "\"nv12\":{},\"argb\":{},\"async_supported\":{},\"max_width\":{},\"max_height\":{},"
         "\"async\":{},\"slots\":{},\"input_format\":\"{}\",\"qp_map\":{},\"bitrate\":{},"
+        "\"spatial_aq\":{},\"aq_strength\":{},"
         "\"fps\":{},\"vbv_bits\":{},\"gop\":{},\"dynamic_bitrate\":{},\"requested_level\":{}}}",
         apiVersion >> 4, apiVersion & 15, driver >> 4, driver & 15, codecs, profiles, presets, formats,
         has(NV_ENC_BUFFER_FORMAT_NV12), has(NV_ENC_BUFFER_FORMAT_ARGB), async, maxWidth, maxHeight,
         config.async, ring.count, config.bgra ? "ARGB" : "NV12", config.qpMap, config.bitrate,
+        config.spatialAq, config.spatialAq ? aqStrength : 0,
         config.fps, 2 * config.bitrate / config.fps, 2 * config.fps, dynamicBitrate, config.level);
 }
 
@@ -210,7 +215,9 @@ void NvEncoder::State::init_encoder()
     auto& rc = params.rcParams;
     rc.rateControlMode = NV_ENC_PARAMS_RC_CBR;
     set_bitrate(rc, config.bitrate, config.fps);
-    rc.enableAQ = rc.enableTemporalAQ = rc.enableLookahead = 0;
+    rc.enableAQ = config.spatialAq;
+    rc.aqStrength = config.spatialAq ? aqStrength : 0;
+    rc.enableTemporalAQ = rc.enableLookahead = 0;
     rc.lookaheadDepth = 0;
     rc.zeroReorderDelay = 1;
     rc.multiPass = NV_ENC_MULTI_PASS_DISABLED;

@@ -1,0 +1,197 @@
+{
+  "version": 2,
+  "seed": 1337,
+  "width": 1920,
+  "height": 1080,
+  "fps": 30,
+  "warmup_seconds": 30,
+  "document_seconds": 30,
+  "still_seconds": 6,
+  "targets_bps": [
+    2000000,
+    4000000
+  ],
+  "trials": 3,
+  "qp_deltas": [
+    -3,
+    -2,
+    -5
+  ],
+  "blocks": 720,
+  "sample_stride": 15,
+  "sample_offsets": [
+    5,
+    12,
+    4,
+    11,
+    3,
+    10,
+    2,
+    9,
+    1,
+    8,
+    0,
+    7,
+    14,
+    6,
+    13
+  ],
+  "lines_per_sample": 8,
+  "crop_padding": [
+    4,
+    3
+  ],
+  "ocr": "PP-OCRv4_rec",
+  "model_sha256": "48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b",
+  "decision": {
+    "max_rate_gap": 0.03,
+    "max_source_cer": 0.03,
+    "max_category_source_cer": 0.06,
+    "min_relative_cer_gain": 0.1,
+    "max_background_ssim_drop": 0.01
+  },
+  "development": [
+    {
+      "category": "zh",
+      "template": "inspection-notes",
+      "document": "alignment-guide",
+      "font": "msyh.ttc",
+      "sizes": [
+        14,
+        16,
+        18
+      ],
+      "lines": [
+        "检查连杆轴孔中心距离",
+        "请按顺序安装限位装置",
+        "设备运行稳定，温度正常",
+        "紧固件安装完成后检查转轴",
+        "定位误差应在允许范围内",
+        "测量之前请清洁基准面",
+        "左侧支架固定螺栓已锁紧",
+        "装配记录需要完整保留",
+        "电机输出电压低于额定电压",
+        "旋转方向与箭头标记一致",
+        "内圈与滚动体之间留有间隙",
+        "检查结束后关闭电源开关",
+        "滑块沿导轨缓慢向前移动",
+        "观察压力变化并记录结果",
+        "根据图纸核对轴承安装位置",
+        "本次检测使用同一套量具"
+      ]
+    },
+    {
+      "category": "code",
+      "template": "source-editor",
+      "document": "filter-buffer",
+      "font": "consola.ttf",
+      "sizes": [
+        14,
+        16,
+        18
+      ],
+      "lines": [
+        "float error = 0.025;",
+        "int count = 128;",
+        "gain = offset / 10;",
+        "auto total = x + y;",
+        "width = size[2];",
+        "return clamp(x, 0, 1);",
+        "input[0] = -1.25;",
+        "double scale = 0.05;",
+        "if (rpm > 1250) {",
+        "buffer[1] = value;",
+        "return x * scale;",
+        "for (int i = 0; i < 3; ++i) {",
+        "next = index + 1;",
+        "int limit = 1024;",
+        "delta = x - target;",
+        "result = abs(delta);"
+      ]
+    },
+    {
+      "category": "cad",
+      "template": "shaft-details",
+      "document": "hole-tolerance",
+      "font": "arial.ttf",
+      "sizes": [
+        13,
+        15,
+        17
+      ],
+      "lines": [
+        "183.50 ±0.02",
+        "-0.015 mm",
+        "+0.002 mm",
+        "R 24.90",
+        "L = 267.50",
+        "24.85 mm",
+        "-0.032",
+        "12.50",
+        "32.00 ±0.01",
+        "2x 12.00",
+        "-12.750",
+        "80.05 mm",
+        "+0.125 mm",
+        "10.50 ±0.05",
+        "-0.008 mm",
+        "D = 78.25"
+      ]
+    },
+    {
+      "category": "mixed",
+      "template": "signal-monitor",
+      "document": "sensor-bus",
+      "font": "segoeui.ttf",
+      "sizes": [
+        14,
+        16,
+        18
+      ],
+      "lines": [
+        "Channel 07 active",
+        "Latency 12.475 ms",
+        "Buffer ready",
+        "Version 2.05",
+        "Pressure 34.8 kPa",
+        "Status OK",
+        "Flow rate 0.52",
+        "Voltage 12.08 V",
+        "Offset -0.75 mm",
+        "Signal level 82%",
+        "Window 12.50 ms",
+        "Peak at 19.05 Hz",
+        "Input 02 online",
+        "Frame time 16.67 ms",
+        "Axis error -0.018",
+        "Sensor ID 0247"
+      ]
+    }
+  ],
+  "holdout": [
+    {
+      "category": "zh",
+      "template": "dispatch-sheet",
+      "document": "work-orders",
+      "font": "simsun.ttc"
+    },
+    {
+      "category": "code",
+      "template": "debug-watch",
+      "document": "grid-search",
+      "font": "cour.ttf"
+    },
+    {
+      "category": "cad",
+      "template": "housing-section",
+      "document": "bearing-plan",
+      "font": "tahoma.ttf"
+    },
+    {
+      "category": "mixed",
+      "template": "warehouse-map",
+      "document": "stock-history",
+      "font": "Deng.ttf"
+    }
+  ]
+}

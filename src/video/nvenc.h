@@ -15,6 +15,7 @@ struct EncoderConfig {
     unsigned width = 1920, height = 1080, bitrate = 2'000'000, fps = 30;
     bool qpMap = false, async = true, bgra = false;
     unsigned level = 0; // H.264 level_idc, zero selects automatically.
+    bool spatialAq = false;
 };
 
 struct AccessUnit {
