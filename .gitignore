@@ -1,0 +1,29 @@
+# Build trees and machine-specific settings
+/out/
+/build/
+/cmake-build-*/
+/CMakeUserPresets.json
+/.vs/
+/.idea/
+/.vscode/
+*.user
+*.pdb
+
+# Local runs, captures and model artifacts
+/runs/
+/captures/
+/datasets/
+/checkpoints/
+*.engine
+*.plan
+*.onnx
+*.pt
+*.log
+
+# Python tooling and credentials
+.venv/
+__pycache__/
+.pytest_cache/
+.env
+.env.*
+!.env.example
