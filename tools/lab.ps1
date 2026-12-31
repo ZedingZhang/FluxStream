@@ -1,7 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [ValidateSet('doctor', 'capture', 'encoder-probe', 'qp-check', 'local-video', 'rtc-smoke')] [string]$Case = 'doctor',
+    [ValidateSet('doctor', 'capture', 'encoder-probe', 'qp-check', 'local-video', 'rtc-smoke', 'rate-step')] [string]$Case = 'doctor',
     [ValidateRange(15, 600)] [int]$Seconds = 180,
     [ValidateRange(10, 120)] [int]$ResizeCount = 10,
     [uint32]$Seed = 1337
@@ -167,9 +167,9 @@ function Test-LabCapture([string]$Directory) {
 }
 
 if (!(Test-Path -LiteralPath $hostExe)) { throw "Build $preset first. Missing $hostExe" }
-if ($Case -eq 'rtc-smoke' -and ($PSBoundParameters.ContainsKey('ResizeCount') -or
+if ($Case -in 'rtc-smoke','rate-step' -and ($PSBoundParameters.ContainsKey('ResizeCount') -or
     $PSBoundParameters.ContainsKey('Seconds') -or $PSBoundParameters.ContainsKey('Seed'))) {
-    throw 'rtc-smoke uses ten fixed VP8 trials. Omit -Seconds, -ResizeCount and -Seed.'
+    throw "$Case uses a fixed RTC sequence. Omit -Seconds, -ResizeCount and -Seed."
 }
 if ($Case -eq 'local-video' -and (!(Test-Path -LiteralPath $viewerExe) -or
     $PSBoundParameters.ContainsKey('ResizeCount'))) {
@@ -225,12 +225,12 @@ $manifest = [ordered]@{
     gpu = $gpu; fonts = @(Get-LabFonts); tools = $tools
     dependencies = $dependencies
 }
-if ($Case -eq 'rtc-smoke') {
+if ($Case -in 'rtc-smoke','rate-step') {
     $bridge = Join-Path $build 'flux_rtc.dll'
     if ($cache['FLUXSTREAM_RTC'] -ne 'ON' -or !(Test-Path -LiteralPath $bridge) -or !$manifest.viewer_sha256) {
         throw 'Rebuild Host and Viewer with FLUXSTREAM_RTC enabled.'
     }
-    $manifest.trials = 10
+    $manifest.trials = if ($Case -eq 'rate-step') { 1 } else { 10 }
     $manifest.bridge_sha256 = (Get-FileHash -LiteralPath $bridge).Hash
     $manifest.compile_flags = @($cache['CMAKE_CXX_FLAGS'], $cache['CMAKE_CXX_FLAGS_RELEASE'])
     $manifest.bridge_build_sha256 = (Get-FileHash -LiteralPath "$root/rtc_bridge/BUILD.gn").Hash
@@ -240,10 +240,15 @@ if ($Case -eq 'rtc-smoke') {
 }
 $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$runDir/manifest.json" -Encoding utf8
 Write-Host "GPU: $($gpu | ConvertTo-Json -Compress)"
-if ($Case -eq 'rtc-smoke') {
+if ($Case -in 'rtc-smoke','rate-step') {
     . "$PSScriptRoot/local-video.ps1"
     . "$PSScriptRoot/rtc-smoke.ps1"
-    Invoke-RtcSmoke
+    if ($Case -eq 'rate-step') {
+        . "$PSScriptRoot/rate-step.ps1"
+        Invoke-RateStep
+    } else {
+        Invoke-RtcSmoke
+    }
 } elseif ($Case -eq 'capture') {
     if (!$gpu.wgc_supported) { throw 'Windows Graphics Capture unavailable' }
     Invoke-LabProcess $hostExe @('--capture-test', $Seconds, $runDir, $Seed, $ResizeCount) ($Seconds + 30)

@@ -1,5 +1,8 @@
 #pragma once
 
+#include "video/rtc_decoder.h"
+
 namespace flux {
-int run_rtc(bool host, int argc, wchar_t** argv);
+// Only Viewer provides a decoder factory. Host owns the test source.
+int run_rtc(int argc, wchar_t** argv, RtcDecoderFactory createDecoder);
 }

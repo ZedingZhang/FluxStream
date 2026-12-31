@@ -2,22 +2,23 @@
 
 Windows 低延迟远程桌面项目，探索 GPU 视频加速和低码率下的文字保真。
 
-**第 4 周已打通本机 WebRTC 视频和控制通道。** Host 和 Viewer 各自运行一个原生 PeerConnection。Viewer 收到 VP8 解码画面和 DataChannel 应答，并核实实际选中的 ICE 候选对后，面板才会显示“已连接 · 只读”。[10 次建连实测](docs/week-04.md)全部通过。
+**第 5 周已接入 WebRTC H.264 硬编码。** Host 把 D3D11 纹理交给 NVENC，Viewer 通过本机 UDP 回环接收 1080p30 视频，使用 FFmpeg 软件解码。可在直播中切换码率、请求关键帧和暂停画面。[实测报告](docs/week-05.md)记录了每秒输出码率、排队时间和恢复耗时。
 
-![Viewer 收到 720p 测试画布，面板显示 UDP 回环候选对和 pong 应答](docs/images/rtc-viewer.png)
+![Viewer 解码 1080p 测试画布，面板显示 UDP 回环候选对和 pong 应答](docs/images/rtc-h264-viewer.png)
 
 | 启动参数 | 媒体路径 | 当前用途 |
 |---|---|---|
+| `--rtc-h264` | D3D11 自绘画布 → NV12 → NVENC → WebRTC / UDP 回环 → FFmpeg 软件解码 | 1080p30，验证 GPU 送帧、码率调整和关键帧 |
 | `--rtc` | 自绘测试源 → 软件 VP8 → WebRTC / UDP 回环 → 软件解码 | 验证建连、媒体和控制应答，目标 720p30 |
 | `--local-video` | WGC → NVENC H.264 → 本机管道 → D3D11VA | [第 3 周硬件编解码对照](docs/week-03.md)，支持 720p30 和 1080p30 |
 
-两种模式只展示程序自己的测试画布。WebRTC 接入 GPU 编解码、画布交互和 AI 画质实验分别安排在第 5–6、7 和 8–12 周。
+三种模式都只展示程序自己的测试画布。WebRTC 硬解和显示时延测量、画布交互、AI 画质实验分别安排在第 6、7 和 8–12 周。
 
 ## 构建与运行
 
 使用 Windows 11 x64、Visual Studio 2022 的 C++ 桌面工具、Windows SDK（包含 C++/WinRT）、CMake 3.23+、Ninja 和 PowerShell 7.2+。首次配置从 [nv-codec-headers](https://github.com/FFmpeg/nv-codec-headers/tree/e844e5b26f46bb77479f063029595293aa8f812d) 下载一个头文件，并缓存 [FFmpeg 9.1 共享库包](https://github.com/GyanD/codexffmpeg/releases/tag/9.1)（约 100 MiB），根据 [deps.lock.json](deps.lock.json) 校验 SHA-256。首次构建还会为 [WebRTC 适配层](rtc_bridge/README.md)下载约 833 MiB 的原生 SDK 和编译工具，缓存在 `out/rtc/`。可在配置时加 `-DFLUXSTREAM_RTC=OFF` 跳过这一步，只构建原有演示所需的依赖。
 
-图形演示需要硬件 D3D11 和可交互桌面。`--local-video` 另需支持 NVENC API 13.0、H.264 和异步事件的 NVIDIA GPU 及驱动，Viewer 需要 D3D11VA H.264 硬解能力。
+图形演示需要硬件 D3D11 和可交互桌面。`--rtc-h264` 和 `--local-video` 需要支持 NVENC API 13.0、H.264 和异步事件的 NVIDIA GPU 及驱动。前者还需要动态码率调整，后者的 Viewer 需要 D3D11VA H.264 硬解。
 
 在 x64 Developer PowerShell 中运行以下命令。
 
@@ -34,14 +35,16 @@ ctest --preset win-release
 在项目根目录打开两个终端，分别运行以下命令。两端使用相同的会话名。
 
 ```powershell
-.\out\build\win-release\Host.exe --rtc demo
+.\out\build\win-release\Host.exe --rtc-h264 demo
 ```
 
 ```powershell
-.\out\build\win-release\Viewer.exe --rtc demo
+.\out\build\win-release\Viewer.exe --rtc-h264 demo
 ```
 
-观察 Viewer 下方的 `UDP 127.0.0.1`、`已收 pong` 和递增的帧数。Viewer 等待 Host 最长约 10 秒。任意一端按 `Esc` 或关闭窗口后，另一端会清空画面并显示“已断开”。再次演示时退出旧窗口，重新启动两端。
+等 Viewer 下方显示 `UDP 127.0.0.1`、`已收 pong` 和递增的帧数。在 Host 窗口按 `1`、`2`、`3` 分别设置 8、2、4 Mbps 上限，按 `R` 请求关键帧，按空格暂停或恢复。[Host 面板](docs/images/rtc-h264-host.png)分别显示码率上限与当前编码目标。
+
+Viewer 等待 Host 最长约 10 秒。任意一端按 `Esc` 或关闭窗口后，另一端会清空画面并显示“已断开”。再次演示时退出旧窗口，重新启动两端。若硬件或驱动不支持，手动将两端参数都换成 `--rtc demo` 可运行第 4 周的 VP8 版本。两种模式不能混用。
 
 ### 启动 H.264 硬件编解码演示
 
@@ -63,7 +66,16 @@ ctest --preset win-release
 
 ## 诊断与验收
 
-### WebRTC 回环
+### WebRTC H.264 码率与关键帧
+
+```powershell
+ctest --preset win-release -R "native_frame|h264|rate_change|keyframe" --no-tests=error
+pwsh -NoProfile -File tools/lab.ps1 -Case rate-step
+```
+
+脚本在测试 Host 上请求关键帧，将上限从 8 调到 2 再调到 4 Mbps，暂停 3 秒以上后恢复。检查实际 NVENC 重配置、Viewer 收到的帧号、发送端整帧回读和释放后的纹理占用。输出包含[每秒码率和队列](docs/samples/rtc-rate-seconds.csv)与[关键帧时间线](docs/samples/rtc-keyframes.csv)。
+
+### WebRTC VP8 回环
 
 ```powershell
 ctest --preset win-release -R "signaling|candidate|session_state" --no-tests=error
@@ -106,6 +118,7 @@ pwsh -NoProfile -File tools/lab.ps1 -Case capture
 
 日常检查可运行 15 秒，30 秒的压力测试切换 120 次源窗口尺寸，完整验收默认 180 秒。运行期间保持桌面解锁，并让脚本自动移动、缩放、最小化和恢复两个窗口。测试只截取本程序的画面。结果写入独立的 `runs/<run_id>/`，不会进入版本控制。
 
+- [第 5 周 H.264 码率控制](docs/week-05.md)对照预算、编码目标和实际输出，给出暂停及恢复记录。
 - [第 4 周 WebRTC 回环](docs/week-04.md)记录建连时间、控制应答、候选对和断开检查。
 - [第 3 周双进程视频](docs/week-03.md)说明如何配对帧号、读懂时延和验证重连。
 - [第 2 周编码与画质](docs/week-02.md)记录 NVENC 探测和低码率局部画质对照。

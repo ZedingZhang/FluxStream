@@ -1,6 +1,6 @@
 # WebRTC 原生适配层
 
-**W04 已在 Windows x64 上用两个 PeerConnection 传输 VP8 视频并交换 DataChannel 消息。** [实测报告](../docs/week-04.md)包含判定条件与逐轮数据。
+**W05 接入了原生纹理和 NVENC 编码器工厂。** 两端使用 `--rtc-h264` 可运行 [1080p30 H.264 回环](../docs/week-05.md)。Viewer 暂用 FFmpeg 软件解码。`--rtc` 保留 [W04 的 720p30 VP8 回环](../docs/week-04.md)。
 
 ## 构建并验证
 
@@ -9,6 +9,8 @@
 ```powershell
 cmake --preset win-release -DFLUXSTREAM_RTC=ON
 cmake --build --preset win-release
+ctest --preset win-release -R "native_frame|h264|rate_change|keyframe" --no-tests=error
+pwsh -NoProfile -File tools/lab.ps1 -Case rate-step
 pwsh -NoProfile -File tools/lab.ps1 -Case rtc-smoke
 ```
 
@@ -21,9 +23,17 @@ pwsh -NoProfile -File tools/lab.ps1 -Case rtc-smoke
 | libc++ 与 buildtools | `9eef546d253af069690a233e59cb7951cbd1a181` 的头文件，搭配 `4713b9cdc3c300a3ce5aed3d490574901ea2fd7f` 的两个配置文件 |
 | GN | 沿用 W01 锁定的 `3592282f644d1cad80a621d2789de2b6cf6ce16a`，在 `out/rtc/bridge/` 生成 Ninja 规则 |
 
-[deps.lock.json](../deps.lock.json) 中的 `webrtc_sdk` 单独记录运行版本。[构建规则](BUILD.gn)用 GN 和 Ninja 编译 [bridge.cc](bridge.cc)，链接预编译的静态库并输出 `flux_rtc.dll`，复制到两个 exe 所在目录。这里没有在本机编译整个上游源码树。初次下载合计约 833 MiB，解压还需额外空间。脚本核对版本、压缩包、库、编译器和选定头文件树的 SHA-256。Gitiles 动态生成的 libc++ 压缩包以展开后的文件树校验。仓库只提交构建规则、代码和锁定值。
+[deps.lock.json](../deps.lock.json) 中的 `webrtc_sdk` 单独记录运行版本。[构建规则](BUILD.gn)用 GN 和 Ninja 编译 [bridge.cc](bridge.cc) 和 [h264.cc](h264.cc)，链接预编译的静态库并输出 `flux_rtc.dll`，复制到两个 exe 所在目录。这里没有在本机编译整个上游源码树。初次下载合计约 833 MiB，解压还需额外空间。脚本核对版本、压缩包、库、编译器和选定头文件树的 SHA-256。Gitiles 动态生成的 libc++ 压缩包以展开后的文件树校验。仓库只提交构建规则、代码和锁定值。
 
-[flux_rtc.h](flux_rtc.h) 定义唯一导出入口 `flux_rtc_v1`，通过函数表创建和销毁不透明对象。MSVC 应用仅在 `--rtc` 模式加载 DLL，图像和信令通过调用方缓冲区传递。每个进程一个会话，UI 线程负责轮询和信令。Host 的单独送帧线程先于 PeerConnection 停止。适配层在 WebRTC 信令线程上注销观察者、移除接收端、关闭连接并释放工厂，最后停止信令线程和网络线程。异步 SDP 和统计回调只持有共享消息队列及状态。
+默认启用 `BUILD_TESTING`，GN 同时生成 `out/rtc/bridge/rtc_codec_tests.exe`。它使用相同 SDK 的视频帧和编解码器接口，借助[测试后端](../tests/rtc_codec.cc)检查槽位释放、格式、回调、RTP 时间戳、暂停和关键帧请求。硬件路径由 `rate-step` 验证。
+
+## 调用约定
+
+[flux_rtc.h](flux_rtc.h) 定义唯一导出入口 `flux_rtc_v2`，通过函数表创建和销毁不透明对象。MSVC 应用仅在 `--rtc` 和 `--rtc-h264` 模式加载 DLL。请一起更新两个 exe 和 DLL。每个进程一个会话，UI 线程负责轮询和信令。Host 的单独送帧线程先于 PeerConnection 停止。适配层在 WebRTC 信令线程上注销观察者、移除接收端、关闭连接并释放工厂，最后停止信令线程和网络线程。异步 SDP 和统计回调只持有共享消息队列及状态。
+
+- VP8 源按行传入紧密排列的 BGRA。H.264 源用 `push_native` 交接 NV12 纹理槽，应用持有 D3D11 对象。原生帧的最后一个引用在任意线程调用 `release`，归还前禁止覆盖。应用先停止送帧再销毁连接，等待编解码队列退出后才释放回调上下文。
+- 编码队列调用 `FrH264::encode`。访问单元的内存由应用持有，适配层验证 SPS、PPS 和切片并在下次编码前复制。接收端把解码结果写入适配层分配的 I420 平面。异常在回调内转换成状态码。
+- 只接受 High Level 4.0、`packetization-mode=1` 和 1080p30。`SetRates` 分配与应用上限取较小值。暂停时停止提交 NVENC 并通过控制通道发送 `hold`，恢复时发送 `play` 并强制 IDR。显式请求经发送器 `GenerateKeyFrame` 到达编码器。
 
 ## 重跑 W01 独立小目标
 

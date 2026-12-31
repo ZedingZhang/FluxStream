@@ -1,0 +1,49 @@
+#pragma once
+
+#include "flux_rtc.h"
+#include "video/nvenc.h"
+#include "video/rtc_decoder.h"
+
+#include <array>
+#include <atomic>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+
+namespace flux {
+
+// One per peer, owned until all WebRTC codec queues and the producer stop.
+// The producer writes a slot only after the last native frame releases it.
+class RtcH264 {
+public:
+    RtcH264(RtcDecoderFactory createDecoder, const std::filesystem::path& directory);
+    FrH264 callbacks();
+    const Device& device() const { return gpu_; }
+    bool submit(const FrApi& api, FrPeer* peer, ID3D11Texture2D* nv12, unsigned frame);
+    unsigned dropped() const { return dropped_; }
+    unsigned in_use() const;
+    std::uint64_t readbacks() const
+    {
+        std::lock_guard lock(readLock_);
+        return gpu_.reads->frames;
+    }
+    unsigned changes() const { return changes_; }
+
+private:
+    struct Slot {
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+        std::atomic_bool busy = false;
+    };
+    void encode(const FrTexture& frame, const FrEncode& input, FrUnit& result);
+    void read(const FrTexture& frame, FrPlanes& output);
+    Device gpu_;
+    std::array<Slot, 4> slots_;
+    std::atomic_uint dropped_{}, changes_{};
+    mutable std::mutex readLock_;
+    unsigned bitrate_ = FR_MAX_BPS;
+    std::optional<NvEncoder> encoder_;
+    std::unique_ptr<RtcDecoder> decoder_;
+    AccessUnit last_;
+    std::ofstream timeline_;
+};
+} // namespace flux

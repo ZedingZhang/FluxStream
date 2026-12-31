@@ -22,6 +22,17 @@ const GUID preset = NV_ENC_PRESET_P3_GUID;
 constexpr auto tuning = NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY;
 constexpr unsigned apiVersion = (NVENCAPI_MAJOR_VERSION << 4) | NVENCAPI_MINOR_VERSION;
 
+bool valid_bitrate(unsigned bitrate)
+{
+    return bitrate && bitrate <= 2'000'000'000;
+}
+
+void set_bitrate(NV_ENC_RC_PARAMS& rc, unsigned bitrate, unsigned fps)
+{
+    rc.averageBitRate = rc.maxBitRate = bitrate;
+    rc.vbvBufferSize = rc.vbvInitialDelay = 2 * bitrate / fps;
+}
+
 struct Slot {
     ComPtr<ID3D11Texture2D> texture;
     NV_ENC_REGISTERED_PTR registered = nullptr;
@@ -51,6 +62,9 @@ struct NvEncoder::State {
     HMODULE dll = nullptr;
     NV_ENCODE_API_FUNCTION_LIST api{};
     void* encoder = nullptr;
+    NV_ENC_INITIALIZE_PARAMS init{};
+    NV_ENC_CONFIG encodeConfig{};
+    bool dynamicBitrate = false;
     std::string caps;
     std::array<Slot, EncoderSlots::capacity> slots;
     EncoderSlots ring;
@@ -95,7 +109,7 @@ void NvEncoder::State::check(NVENCSTATUS status, const char* action)
 void NvEncoder::State::open()
 {
     if (!gpu.device || !gpu.context || !config.width || !config.height || (config.width | config.height) % 2 ||
-        !config.fps || !config.bitrate || config.fps > 1000 || config.bitrate > 2'000'000'000)
+        !config.fps || config.fps > 1000 || !valid_bitrate(config.bitrate))
         throw std::invalid_argument("Invalid D3D11 encoder configuration");
     dll = LoadLibraryExW(L"nvEncodeAPI64.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!dll)
@@ -161,6 +175,10 @@ void NvEncoder::State::query_caps(unsigned driver)
         return result;
     };
     const bool async = cap(NV_ENC_CAPS_ASYNC_ENCODE_SUPPORT) != 0;
+    dynamicBitrate = api.nvEncReconfigureEncoder && cap(NV_ENC_CAPS_SUPPORT_DYN_BITRATE_CHANGE);
+    if (config.level && (std::cmp_less(config.level, cap(NV_ENC_CAPS_LEVEL_MIN)) ||
+                         std::cmp_greater(config.level, cap(NV_ENC_CAPS_LEVEL_MAX))))
+        throw std::runtime_error("Unsupported NVENC H.264 level");
     const auto maxWidth = cap(NV_ENC_CAPS_WIDTH_MAX), maxHeight = cap(NV_ENC_CAPS_HEIGHT_MAX);
     if (!has(format) || (config.async && !async) || !cap(NV_ENC_CAPS_SUPPORT_CUSTOM_VBV_BUF_SIZE) ||
         std::cmp_greater(config.width, maxWidth) || std::cmp_greater(config.height, maxHeight))
@@ -170,11 +188,11 @@ void NvEncoder::State::query_caps(unsigned driver)
         "\"preset_count\":{},\"input_format_count\":{},\"h264\":true,\"high\":true,\"p3\":true,"
         "\"nv12\":{},\"argb\":{},\"async_supported\":{},\"max_width\":{},\"max_height\":{},"
         "\"async\":{},\"slots\":{},\"input_format\":\"{}\",\"qp_map\":{},\"bitrate\":{},"
-        "\"fps\":{},\"vbv_bits\":{},\"gop\":{}}}",
+        "\"fps\":{},\"vbv_bits\":{},\"gop\":{},\"dynamic_bitrate\":{},\"requested_level\":{}}}",
         apiVersion >> 4, apiVersion & 15, driver >> 4, driver & 15, codecs, profiles, presets, formats,
         has(NV_ENC_BUFFER_FORMAT_NV12), has(NV_ENC_BUFFER_FORMAT_ARGB), async, maxWidth, maxHeight,
         config.async, ring.count, config.bgra ? "ARGB" : "NV12", config.qpMap, config.bitrate,
-        config.fps, 2 * config.bitrate / config.fps, 2 * config.fps);
+        config.fps, 2 * config.bitrate / config.fps, 2 * config.fps, dynamicBitrate, config.level);
 }
 
 void NvEncoder::State::init_encoder()
@@ -183,21 +201,22 @@ void NvEncoder::State::init_encoder()
     defaults.version = NV_ENC_PRESET_CONFIG_VER;
     defaults.presetCfg.version = NV_ENC_CONFIG_VER;
     check(api.nvEncGetEncodePresetConfigEx(encoder, codec, preset, tuning, &defaults), "GetEncodePresetConfigEx");
-    auto& params = defaults.presetCfg;
+    encodeConfig = defaults.presetCfg;
+    auto& params = encodeConfig;
     params.profileGUID = NV_ENC_H264_PROFILE_HIGH_GUID;
     params.gopLength = 2 * config.fps;
     params.frameIntervalP = 1;
     params.frameFieldMode = NV_ENC_PARAMS_FRAME_FIELD_MODE_FRAME;
     auto& rc = params.rcParams;
     rc.rateControlMode = NV_ENC_PARAMS_RC_CBR;
-    rc.averageBitRate = rc.maxBitRate = config.bitrate;
-    rc.vbvBufferSize = rc.vbvInitialDelay = 2 * config.bitrate / config.fps;
+    set_bitrate(rc, config.bitrate, config.fps);
     rc.enableAQ = rc.enableTemporalAQ = rc.enableLookahead = 0;
     rc.lookaheadDepth = 0;
     rc.zeroReorderDelay = 1;
     rc.multiPass = NV_ENC_MULTI_PASS_DISABLED;
     rc.qpMapMode = config.qpMap ? NV_ENC_QP_MAP_DELTA : NV_ENC_QP_MAP_DISABLED;
     auto& h264 = params.encodeCodecConfig.h264Config;
+    h264.level = config.level;
     h264.chromaFormatIDC = 1;
     h264.inputBitDepth = h264.outputBitDepth = NV_ENC_BIT_DEPTH_8;
     h264.idrPeriod = params.gopLength;
@@ -211,7 +230,6 @@ void NvEncoder::State::init_encoder()
     vui.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709;
     vui.colourMatrix = NV_ENC_VUI_MATRIX_COEFFS_BT709;
 
-    NV_ENC_INITIALIZE_PARAMS init{};
     init.version = NV_ENC_INITIALIZE_PARAMS_VER;
     init.encodeGUID = codec;
     init.presetGUID = preset;
@@ -284,6 +302,31 @@ bool NvEncoder::can_submit() const
     if (s.error)
         std::rethrow_exception(s.error);
     return s.ring.available().has_value();
+}
+
+void NvEncoder::reconfigure(unsigned bitrate)
+{
+    auto& s = *state_;
+    std::lock_guard guard(s.lock);
+    if (s.error)
+        std::rethrow_exception(s.error);
+    if (s.ring.closed() || !s.ring.empty())
+        throw std::logic_error("NVENC rate change requires an open encoder with no pending pictures");
+    if (!valid_bitrate(bitrate))
+        throw std::invalid_argument("Invalid NVENC bitrate");
+    if (bitrate == s.encodeConfig.rcParams.averageBitRate)
+        return;
+    if (!s.dynamicBitrate)
+        throw std::runtime_error("NVENC dynamic bitrate change unsupported");
+
+    auto next = s.encodeConfig;
+    set_bitrate(next.rcParams, bitrate, s.config.fps);
+    NV_ENC_RECONFIGURE_PARAMS change{};
+    change.version = NV_ENC_RECONFIGURE_PARAMS_VER;
+    change.reInitEncodeParams = s.init;
+    change.reInitEncodeParams.encodeConfig = &next;
+    s.check(s.api.nvEncReconfigureEncoder(s.encoder, &change), "ReconfigureEncoder");
+    s.encodeConfig = next;
 }
 
 NVENCSTATUS NvEncoder::State::encode(std::unique_lock<std::mutex>& guard, NV_ENC_PIC_PARAMS& pic)

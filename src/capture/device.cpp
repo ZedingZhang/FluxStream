@@ -27,7 +27,8 @@ MappedRead::MappedRead(const Device& gpu, ID3D11Texture2D* input, ReadArea area)
         reads.markerBytes += pixels * 4;
     } else {
         ++reads.frames;
-        reads.frameBytes += pixels * (area == ReadArea::LumaPlane ? 1 : 4);
+        reads.frameBytes += area == ReadArea::Nv12Frame ? pixels * 3 / 2 :
+                            pixels * (area == ReadArea::LumaPlane ? 1 : 4);
     }
 }
 

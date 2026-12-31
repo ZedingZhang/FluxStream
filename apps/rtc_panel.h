@@ -13,6 +13,8 @@ struct RtcStatus {
     RtcPhase phase = RtcPhase::waiting;
     bool pair = false, channel = false, control = false;
     unsigned frames = 0, first_ms = 0;
+    unsigned budget_bps = 0, applied_bps = 0, idrs = 0, encoded = 0, readbacks = 0;
+    bool paused = false;
     std::wstring reason;
 
     bool operator==(const RtcStatus&) const = default;
@@ -21,11 +23,12 @@ struct RtcStatus {
 // Owned and driven by the session's UI thread.
 class RtcPanel {
 public:
-    explicit RtcPanel(bool host);
+    RtcPanel(bool host, bool h264);
     ~RtcPanel();
 
     bool pump();
-    void image(const std::uint8_t* bgra); // Copies one tightly packed 1280 x 720 top-down frame.
+    unsigned take_key();
+    void image(const std::uint8_t* bgra); // Copies the selected mode's tightly packed top-down BGRA frame.
     void update(const RtcStatus& status);
     void snapshot(const std::filesystem::path& file);
 

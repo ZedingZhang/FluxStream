@@ -275,15 +275,15 @@ private:
 int wmain(int argc, wchar_t** argv)
 {
     const std::wstring_view cmd = argc > 1 ? argv[1] : L"";
-    if (cmd == L"--rtc")
-        return flux::run_rtc(false, argc, argv);
+    if (cmd == L"--rtc" || cmd == L"--rtc-h264")
+        return flux::run_rtc(argc, argv, flux::make_rtc_decoder);
     if (argc == 2 && cmd == L"--version") {
         std::puts("FluxStream Viewer " FLUXSTREAM_VERSION);
         return 0;
     }
     if (cmd != L"--local-video" || (argc != 3 && argc != 5 && argc != 6) ||
         (argc == 6 && std::wstring_view(argv[5]) != L"--snapshot")) {
-        std::puts("Viewer --local-video NAME [DIRECTORY INDEX [--snapshot]] | --rtc NAME [DIRECTORY [--snapshot]]");
+        std::puts("Viewer --local-video NAME [DIRECTORY INDEX [--snapshot]] | --rtc[-h264] NAME [DIRECTORY [--snapshot]]");
         return cmd == L"--help" ? 0 : 2;
     }
     try {

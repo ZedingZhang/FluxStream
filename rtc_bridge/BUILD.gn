@@ -5,7 +5,12 @@ toolchain("chromium_win") {
   tool("cxx") {
     depsformat = "msvc"
     command = "$sdk/llvm/bin/clang-cl.exe /nologo /showIncludes {{defines}} {{cflags}} /I$sdk/libcxx /I$inc /I$inc/third_party/abseil-cpp /I$inc/third_party/libyuv/include /c {{source}} /Fo{{output}}"
-    outputs = [ "{{source_out_dir}}/{{source_name_part}}.obj" ]
+    outputs = [ "{{source_out_dir}}/{{target_output_name}}-{{source_name_part}}.obj" ]
+  }
+  tool("link") {
+    command = "$sdk/llvm/bin/lld-link.exe /nologo /out:{{output}} {{inputs}} $sdk/webrtc/lib/webrtc.lib {{ldflags}}"
+    outputs = [ "{{root_out_dir}}/{{target_output_name}}{{output_extension}}" ]
+    default_output_extension = ".exe"
   }
   tool("solink") {
     command = "$sdk/llvm/bin/lld-link.exe /nologo /dll /out:{{output}} {{inputs}} $sdk/webrtc/lib/webrtc.lib {{ldflags}}"
@@ -14,9 +19,7 @@ toolchain("chromium_win") {
   }
 }
 
-shared_library("flux_rtc") {
-  sources = [ "bridge.cc", "flux_rtc.h" ]
-  inputs = [ "../out/rtc/sdk-w04/webrtc/lib/webrtc.lib" ]
+config("sdk_config") {
   cflags = [
     "/std:c++20", "/MT", "/O2", "/GR-",
     "-Wno-nullability-completeness", "-Wno-nullability-extension",
@@ -35,4 +38,16 @@ shared_library("flux_rtc") {
     "crypt32.lib", "ntdll.lib", "uuid.lib", "shlwapi.lib", "synchronization.lib",
     "userenv.lib", "winhttp.lib", "dnsapi.lib", "runtimeobject.lib",
   ]
+}
+
+shared_library("flux_rtc") {
+  sources = [ "bridge.cc", "flux_rtc.h", "h264.cc", "h264.h" ]
+  inputs = [ "../out/rtc/sdk-w04/webrtc/lib/webrtc.lib" ]
+  configs = [ ":sdk_config" ]
+}
+
+executable("rtc_codec_tests") {
+  sources = [ "../tests/rtc_codec.cc", "h264.cc", "h264.h", "flux_rtc.h" ]
+  inputs = [ "../out/rtc/sdk-w04/webrtc/lib/webrtc.lib" ]
+  configs = [ ":sdk_config" ]
 }

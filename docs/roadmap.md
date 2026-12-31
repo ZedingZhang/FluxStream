@@ -26,7 +26,7 @@
 
 ## 当前条件与目标
 
-仓库已实现 Host 自绘画布、WGC 采集、独立预览、NVENC 硬编码、固定选区画质对照和 Viewer 的 D3D11VA 硬解显示。第 4 周新增了独立的 WebRTC 回环演示。构建命令见[项目首页](../README.md)，测量口径与结果见[第 1 周采集](week-01.md)、[第 2 周编码](week-02.md)、[第 3 周双进程视频](week-03.md)和[第 4 周 WebRTC 回环](week-04.md)。
+仓库已实现 Host 自绘画布、WGC 采集、独立预览、NVENC 硬编码、固定选区画质对照和 Viewer 的 D3D11VA 硬解显示。第 4 周打通 VP8 回环，第 5 周在独立的 WebRTC H.264 模式接入 NVENC，Viewer 暂用 FFmpeg 软件解码。构建命令见[项目首页](../README.md)，测量口径与结果见[第 1 周采集](week-01.md)、[第 2 周编码](week-02.md)、[第 3 周双进程视频](week-03.md)、[第 4 周 WebRTC 回环](week-04.md)和[第 5 周码率控制](week-05.md)。
 
 首版针对单台 Windows 11 电脑和支持 H.264 硬件编解码的 NVIDIA 显卡。先实现 Win32 测试窗口，设置界面、系统音频和双机功能后置。
 
@@ -56,7 +56,7 @@ FluxStream/
 
 ## 快速验证约定
 
-以下命令在已启用 MSVC x64 的项目根目录 PowerShell 中运行。当前 lab 脚本支持 doctor、capture、encoder-probe、qp-check、local-video 和 rtc-smoke。第 5 周起的场景随相应功能逐步实现。
+以下命令在已启用 MSVC x64 的项目根目录 PowerShell 中运行。当前 lab 脚本支持 doctor、capture、encoder-probe、qp-check、local-video、rtc-smoke 和 rate-step。第 6 周起的场景随相应功能逐步实现。
 
 ```powershell
 cmake --preset win-release
@@ -69,6 +69,7 @@ pwsh -File tools/lab.ps1 -Case encoder-probe
 pwsh -File tools/lab.ps1 -Case qp-check
 pwsh -File tools/lab.ps1 -Case local-video
 pwsh -File tools/lab.ps1 -Case rtc-smoke
+pwsh -File tools/lab.ps1 -Case rate-step
 ```
 
 验证脚本负责启动与关闭测试程序，限制运行时长，将日志和结果保存到 `runs/<run_id>/`。local-video 和 rtc-smoke 场景会启动 Host 和 Viewer 两个独立进程。每周工作结束时保存能运行的版本、环境清单和一次基准。单元测试可以在无桌面环境运行，WGC 与呈现测试需要交互式桌面。
@@ -195,12 +196,14 @@ RTC 模式的 GPU H.264 编解码，`runs/` 中包含 1080p30 可用性报告和
 
 ### 自动验证
 
-- [ ] `ctest --preset win-release -R "native_frame|h264|rate_change|keyframe" --no-tests=error` 覆盖复用保护、关键帧、0 码率暂停与恢复。
+- [x] `ctest --preset win-release -R "native_frame|h264|rate_change|keyframe" --no-tests=error` 覆盖复用保护、关键帧、0 码率暂停与恢复。
 
 ### 自动化场景验收
 
 - [ ] `pwsh -File tools/lab.ps1 -Case rtc-gpu` 验证实际 H.264、NVENC 和 D3D11VA，整帧回读计数为 0，导出 30 / 60 fps 两套记录。软件降级不能计入硬件达标。
-- [ ] `pwsh -File tools/lab.ps1 -Case rate-step` 执行 8→2→4 Mbps 变化，输出 1 秒有效码率、队列与关键帧时间线。
+- [x] `pwsh -File tools/lab.ps1 -Case rate-step` 执行 8→2→4 Mbps 变化，输出 1 秒有效码率、队列与关键帧时间线。
+
+W05 的[实机记录](week-05.md)包含每秒码率、队列和 IDR 时间线。Host 发送 1080p30 时整帧回读、ToI420、缩放和纹理池丢帧均为 0。接收端硬解、30 / 60 fps 对照与时延分布留给 W06。
 
 ### 人工验收
 

@@ -1,19 +1,32 @@
 # Dot-sourced by lab.ps1. Use the same process helpers as the W03 scenario.
-function Read-RtcReport([string]$Directory, [string]$Role, [string]$ExpectedState) {
+function Read-RtcReport([string]$Directory, [string]$Role, [string]$ExpectedState, [switch]$H264) {
     $raw = Get-Content -LiteralPath "$Directory/$Role.json" -Raw
     if ($raw -match 'a=(ice-|candidate:|fingerprint:)|v=0|candidate:|ice-pwd|ice-ufrag|password') {
         throw 'Sensitive signaling text in RTC report'
     }
     $result = $raw | ConvertFrom-Json
+    $codec = if ($H264) { 'H264' } else { 'VP8' }
+    $width, $height = if ($H264) { 1920, 1080 } else { 1280, 720 }
+    $messages = if ($H264 -and $ExpectedState -eq 'disconnected') { 3 } else { 1 }
+    $sent, $received = if ($Role -eq 'host') { $messages, 1 } else { 1, $messages }
     if ($result.role -ne $Role -or $result.state -ne $ExpectedState -or $result.transport -ne 'webrtc' -or
-        $result.codec -ne 'VP8' -or !$result.dtls_srtp -or $result.width -ne 1280 -or
-        $result.height -ne 720 -or $result.target_fps -ne 30 -or $result.frames -lt 1 -or
-        $result.pixel_frame -lt 1 -or $result.rtp_frames -lt 1 -or $result.rtp_bytes -lt 1 -or
+        $result.codec -ne $codec -or !$result.dtls_srtp -or $result.width -ne $width -or
+        $result.height -ne $height -or $result.target_fps -ne 30 -or $result.frames -lt 1 -or
+        ((!$H264 -or $Role -eq 'viewer') -and $result.pixel_frame -lt 1) -or $result.rtp_frames -lt 1 -or $result.rtp_bytes -lt 1 -or
         $result.ice_in -lt 1 -or $result.ice_out -lt 1 -or !$result.channel_open -or !$result.control_ok -or
-        $result.messages_sent -ne 1 -or $result.messages_received -ne 1 -or
+        $result.messages_sent -ne $sent -or $result.messages_received -ne $received -or
         $result.connected_ms -le 0 -or $result.first_frame_ms -le 0 -or
         $result.first_frame_ms -gt $result.verified_ms -or $result.connected_ms -gt $result.verified_ms) {
         throw "Incomplete $Role RTC evidence in $Directory"
+    }
+    if ($H264) {
+        $implementation = if ($Role -eq 'host') { 'NVENC' } else { 'FFmpeg software' }
+        if ($result.implementation -ne $implementation -or $result.profile_level_id -ne '640028' -or
+            $result.packetization_mode -ne 1 -or !$result.codec_frames -or !$result.idrs -or
+            $result.cpu_frame_readbacks -or $result.to_i420 -or $result.scaled -or
+            ($ExpectedState -eq 'disconnected' -and $result.leased)) {
+            throw "Unexpected H.264 codec, conversion or native frame lifetime in $Role"
+        }
     }
     $pair = $result.selected_pair
     if (!$pair -or $pair.state -ne 'succeeded' -or $pair.protocol -ne 'udp' -or

@@ -8,6 +8,7 @@ if(MSVC)
     add_compile_options(/utf-8 /W4 /permissive-)
 endif()
 
+include(CTest)
 add_executable(Host apps/host/main.cpp)
 add_executable(Viewer apps/viewer/main.cpp)
 if(WIN32)
@@ -44,14 +45,11 @@ if(WIN32)
         apps/host/local_video.cpp
         apps/host/qp_lab.cpp
         apps/host/lab.cpp
-        src/capture/window_capture.cpp
-        src/video/color.cpp
-        src/video/nvenc.cpp)
+        src/capture/window_capture.cpp)
     target_include_directories(Host PRIVATE "${nv_dir}")
     target_link_libraries(Host PRIVATE flux_desktop)
 endif()
 
-include(CTest)
 foreach(role IN ITEMS Host Viewer)
     target_compile_definitions(${role} PRIVATE FLUXSTREAM_VERSION="${PROJECT_VERSION}")
     if(BUILD_TESTING)

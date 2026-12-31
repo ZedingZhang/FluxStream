@@ -1,5 +1,7 @@
 #include "rtc_session.h"
 #include "rtc_panel.h"
+#include "rtc_h264.h"
+#include "video/color.h"
 #include "flux_rtc.h"
 #include "capture/device.h"
 #include "capture/frame_id.h"
@@ -26,72 +28,81 @@ namespace {
 namespace fs = std::filesystem;
 constexpr unsigned width = 1280, height = 720, stride = width * 4;
 
+struct BridgeFailure { const char* reason; };
+
 const FrApi& bridge()
 {
-    // Only --rtc loads the DLL. Keep it resident until process exit so SDK
+    // Only RTC modes load the DLL. Keep it resident until process exit so SDK
     // thread-local destructors can complete after the peer is released.
     static const auto library = LoadLibraryExW(L"flux_rtc.dll", nullptr,
         LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!library)
-        throw std::runtime_error("rtc_bridge_unavailable");
-    const auto entry = std::bit_cast<FrEntry>(GetProcAddress(library, "flux_rtc_v1"));
+        throw BridgeFailure{"rtc_bridge_unavailable"};
+    const auto entry = std::bit_cast<FrEntry>(GetProcAddress(library, "flux_rtc_v2"));
     if (!entry)
-        throw std::runtime_error("rtc_bridge_version");
+        throw BridgeFailure{"rtc_bridge_version"};
     return *entry();
 }
 
-// W04 intentionally feeds a CPU VP8 encoder. Render only our deterministic
-// canvas and explicitly account for its full readback, separate from W03.
+// Only the software VP8 comparison path maps a full BGRA frame.
 struct TestSource {
-    Device gpu = create_device();
+    Device gpu;
+    std::optional<ColorConverter> converter;
     Canvas canvas;
     Microsoft::WRL::ComPtr<ID3D11Texture2D> texture, staging;
     Microsoft::WRL::ComPtr<IDXGISurface> surface;
 
-    TestSource()
+    explicit TestSource(RtcH264* media) : gpu(media ? media->device() : create_device())
     {
         D3D11_TEXTURE2D_DESC desc{};
-        desc.Width = width;
-        desc.Height = height;
+        desc.Width = media ? FR_WIDTH : width;
+        desc.Height = media ? FR_HEIGHT : height;
         desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
         desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
         desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
         winrt::check_hresult(gpu.device->CreateTexture2D(&desc, nullptr, &texture));
         winrt::check_hresult(texture.As(&surface));
+        if (media) {
+            converter.emplace(gpu, desc.Width, desc.Height);
+            return;
+        }
         desc.Usage = D3D11_USAGE_STAGING;
         desc.BindFlags = 0;
         desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
         winrt::check_hresult(gpu.device->CreateTexture2D(&desc, nullptr, &staging));
     }
 
-    void render(unsigned frame, std::uint8_t* pixels)
+    bool push(const FrApi& api, FrPeer* peer, RtcH264* media, unsigned frame, std::uint8_t* pixels)
     {
         canvas.render(surface.Get(), frame, 0, 1337);
+        if (media)
+            return media->submit(api, peer, converter->convert(texture.Get()), frame);
         gpu.context->CopyResource(staging.Get(), texture.Get());
         MappedRead map(gpu, staging.Get(), ReadArea::BgraFrame);
         const auto bytes = static_cast<const std::uint8_t*>(map.view.pData);
         for (unsigned y = 0; y < height; ++y)
             std::memcpy(pixels + y * stride, bytes + y * map.view.RowPitch, stride);
+        if (!api.push_frame(peer, pixels, now_us()))
+            throw std::runtime_error("VP8 source conversion failed");
+        return true;
     }
 };
 
-// Windows runs a modal message loop while dragging a window. Keep the VP8
+// Windows runs a modal message loop while dragging a window. Keep the video
 // source on its own thread and exchange only the newest preview with the UI.
 class HostFeed {
 public:
-    HostFeed(const FrApi& api, FrPeer* peer)
-        : latest(stride * height), worker([this, &api, peer](std::stop_token stop) {
+    HostFeed(const FrApi& api, FrPeer* peer, RtcH264* media)
+        : latest(media ? 0 : stride * height), worker([this, &api, peer, media](std::stop_token stop) {
             try {
                 winrt::init_apartment(winrt::apartment_type::multi_threaded);
-                TestSource source;
-                std::vector<std::uint8_t> image(stride * height);
+                TestSource source(media);
+                std::vector<std::uint8_t> image(latest.size());
                 Cadence cadence(now_us(), 30);
                 unsigned frame = 0;
                 while (!stop.stop_requested()) {
-                    if (cadence.due(now_us())) {
-                        source.render(++frame, image.data());
-                        if (!api.push_frame(peer, image.data(), now_us()))
-                            throw std::runtime_error("VP8 source conversion failed");
+                    if (cadence.due(now_us()) && source.push(api, peer, media, frame + 1, image.data())) {
+                        ++frame;
                         std::lock_guard lock(mutex);
                         if (!first)
                             first = now_us();
@@ -139,7 +150,10 @@ private:
 struct Report {
     bool host;
     fs::path directory;
-    bool snapshot;
+    bool snapshot, h264;
+    RtcDecoderFactory createDecoder;
+    std::uint64_t readbacks = 0;
+    unsigned poolDrops = 0, changes = 0, outstanding = 0;
     Micros start = now_us(), connected = 0, first = 0, verified = 0;
     unsigned frames = 0, marker = 0, candidatesIn = 0, candidatesOut = 0;
     FrStatus stats{};
@@ -159,15 +173,26 @@ struct Report {
         out.open(file(".json"));
         out << std::format(
             "{{\"role\":\"{}\",\"transport\":\"webrtc\",\"state\":\"{}\",\"reason\":\"{}\","
-            "\"width\":1280,\"height\":720,\"target_fps\":30,\"codec\":\"{}\",\"dtls_srtp\":{},"
+            "\"width\":{},\"height\":{},\"target_fps\":30,\"codec\":\"{}\",\"dtls_srtp\":{},"
             "\"connected_ms\":{},\"first_frame_ms\":{},\"verified_ms\":{},"
             "\"frames\":{},\"pixel_frame\":{},\"rtp_frames\":{},\"rtp_bytes\":{},"
             "\"cpu_frame_readbacks\":{},\"ice_in\":{},\"ice_out\":{},"
             "\"channel_open\":{},\"control_ok\":{},\"messages_sent\":{},\"messages_received\":{},",
             host ? "host" : "viewer", state, reason ? reason : "",
-            stats.vp8 ? "VP8" : "unknown", bool(stats.dtls), connected / 1e3, first / 1e3, verified / 1e3,
-            frames, marker, stats.frames, stats.bytes, host ? frames : 0, candidatesIn, candidatesOut,
+            h264 ? FR_WIDTH : width, h264 ? FR_HEIGHT : height,
+            stats.vp8 ? "VP8" : stats.h264 ? "H264" : "unknown", bool(stats.dtls), connected / 1e3, first / 1e3, verified / 1e3,
+            frames, marker, stats.frames, stats.bytes, h264 ? readbacks : host ? frames : 0, candidatesIn, candidatesOut,
             bool(stats.channel), bool(stats.control), stats.messages_sent, stats.messages_received);
+        if (h264) {
+            out << std::format(
+                "\"implementation\":\"{}\",\"profile_level_id\":\"{}\",\"packetization_mode\":{},"
+                "\"codec_frames\":{},\"idrs\":{},\"set_rates_calls\":{},\"applied_bps\":{},"
+                "\"to_i420\":{},\"scaled\":{},\"pool_drops\":{},\"reconfigurations\":{},\"leased\":{},",
+                stats.implementation_verified ? (host ? "NVENC" : "FFmpeg software") : "unknown",
+                stats.h264 ? "640028" : "unknown", stats.h264 ? 1 : -1, stats.codec_frames,
+                stats.idrs, stats.rate_calls, stats.applied_bps, stats.to_i420, stats.scaled,
+                poolDrops, changes, outstanding);
+        }
         // Ports are transient loopback endpoints for cross-checking reports.
         // Never serialize session identifiers, candidate lines, SDP or credentials.
         if (stats.local_port && stats.remote_port)
@@ -187,13 +212,16 @@ public:
     Session(Report& report, RtcPanel& panel, std::wstring_view name)
         : r(report), panel(panel), pipe(name, r.host),
           state(r.host, r.host ? static_cast<std::uint64_t>(r.start) : 0),
-          api(bridge()), peer(nullptr, api.destroy), pixels(width * height * 4)
+          api(bridge()), peer(nullptr, api.destroy),
+          pixels(!r.h264 ? stride * height : r.host ? 0 : FR_WIDTH * FR_HEIGHT * 4)
     {}
 
     ~Session()
     {
         if (source)
-            r.frames = source->finish(); // Stop submitting before the peer releases its track.
+            r.frames = source->finish();
+        peer.reset(); // Drain native frame references while the texture pool is alive.
+        sample_media();
     }
 
     const char* run()
@@ -208,11 +236,22 @@ public:
         status.phase = RtcPhase::connecting;
         panel.update(status);
         const auto start = now_us();
-        peer.reset(api.create(r.host));
+        FrH264 callbacks{};
+        if (r.h264) {
+            try {
+                media.emplace(r.createDecoder, r.directory);
+            } catch (const std::ios_base::failure&) {
+                return "report_io";
+            } catch (const std::exception&) {
+                return r.host ? "nvenc_initialization" : "ffmpeg_initialization";
+            }
+            callbacks = media->callbacks();
+        }
+        peer.reset(api.create(r.host, r.h264 ? &callbacks : nullptr));
         if (!peer)
             return "peer_creation";
         Micros nextStats = 0, lastVideo = start;
-        bool readyWritten = false;
+        bool readyWritten = false, awaitingResume = false;
         while (panel.pump()) {
             for (int n = 0; n < 8 && pipe.readable(); ++n) {
                 auto incoming = pipe.receive();
@@ -253,20 +292,26 @@ public:
             if (current.connection == FR_CONNECTED && !r.connected) {
                 r.connected = now_us() - r.start;
                 if (r.host)
-                    source.emplace(api, peer.get());
+                    source.emplace(api, peer.get(), media ? &*media : nullptr);
             }
             if (source) {
                 Micros first{};
                 if (source->poll(pixels, r.frames, first)) {
                     r.first = first - r.start;
-                    update_image();
+                    if (!r.h264)
+                        update_image();
                 }
             } else if (!r.host) {
+                // Drain in-flight frames while paused. Wait for a new picture
+                // before restoring the connected badge after a resume.
+                if (current.paused)
+                    awaitingResume = true;
                 const int pulled = api.pull_frame(peer.get(), pixels.data(), &r.frames);
                 if (pulled < 0)
                     return "unexpected_decoded_frame";
-                if (pulled) {
+                if (pulled && !current.paused) {
                     update_image();
+                    awaitingResume = false;
                     lastVideo = now_us();
                 }
             }
@@ -275,17 +320,38 @@ public:
             status.control = current.control != 0;
             status.frames = r.frames;
             status.first_ms = static_cast<unsigned>(r.first / 1000);
+            status.paused = current.paused != 0;
+            if (status.paused)
+                lastVideo = now;
+            status.budget_bps = budget;
+            status.applied_bps = current.applied_bps;
+            status.idrs = current.idrs;
+            status.encoded = current.codec_frames;
+            status.readbacks = current.to_i420;
+            const bool codec = r.h264 ? current.h264 && current.implementation_verified &&
+                current.codec_frames && current.idrs : current.vp8;
             const bool live = current.connection == FR_CONNECTED && status.pair &&
-                current.vp8 && current.dtls && current.frames && current.bytes &&
-                status.channel && status.control && r.marker;
+                codec && current.dtls && current.frames && current.bytes &&
+                status.channel && status.control && (r.marker || (r.h264 && r.host)) &&
+                (!awaitingResume || status.paused);
             status.phase = live ? RtcPhase::live : RtcPhase::connecting;
             panel.update(status);
-            if (!r.verified && live)
+            if (!r.verified && live) {
                 r.verified = now_us() - r.start;
+                if (r.host && r.h264 && !r.directory.empty()) {
+                    commands.exceptions(std::ios::failbit | std::ios::badbit);
+                    commands.open(r.file("-commands.csv"));
+                    commands << "time_us,event,budget_bps\n" << now_us() << ",start," << budget << std::endl;
+                }
+            }
+            const auto command = panel.take_key();
+            if (live && command && !control(command))
+                return "encoder_control_failed";
             // Keep first-frame timing independent of the later diagnostic PNG.
             if (live && !readyWritten && !r.directory.empty() && (!r.snapshot || r.frames >= 30)) {
                 if (r.snapshot)
                     panel.snapshot(r.file(".png"));
+                sample_media();
                 r.write(nullptr);
                 std::ofstream ready;
                 ready.exceptions(std::ios::failbit | std::ios::badbit);
@@ -297,7 +363,8 @@ public:
             if (!r.verified && now - start >= 12'000'000) {
                 if (!r.connected) return "ice_timeout";
                 if (!status.control) return "control_timeout";
-                if (!r.first || !r.marker) return "video_timeout";
+                if (!r.first || (!(r.h264 && r.host) && !r.marker)) return "video_timeout";
+                if (r.h264 && !current.implementation_verified) return "codec_implementation";
                 return "stats_timeout";
             }
             if (r.verified && !r.host && now - lastVideo > 3'000'000)
@@ -310,6 +377,43 @@ public:
     }
 
 private:
+    bool control(unsigned command)
+    {
+        const auto now = now_us();
+        const char* event = "budget";
+        if (command == 'R') {
+            if (status.paused)
+                return true;
+            event = "request_key";
+            if (!api.request_key(peer.get()))
+                return false;
+        } else {
+            if (command == VK_SPACE) {
+                event = status.paused ? "resume" : "pause";
+                if (!api.set_budget(peer.get(), status.paused ? budget : 0))
+                    return false;
+            } else {
+                budget = command == '1' ? FR_MAX_BPS : command == '2' ? 2'000'000 : 4'000'000;
+                if (!status.paused && !api.set_budget(peer.get(), budget))
+                    return false;
+            }
+        }
+        if (commands.is_open())
+            commands << now << ',' << event << ',' << (command == VK_SPACE && !status.paused ? 0 : budget)
+                     << std::endl;
+        return true;
+    }
+
+    void sample_media()
+    {
+        if (!media)
+            return;
+        r.readbacks = media->readbacks();
+        r.poolDrops = media->dropped();
+        r.changes = media->changes();
+        r.outstanding = media->in_use();
+    }
+
     void apply(const Signal& signal)
     {
         // SignalState has already checked lengths, session, direction and ICE policy.
@@ -326,7 +430,7 @@ private:
     {
         if (!r.first)
             r.first = now_us() - r.start;
-        if (const auto value = sample_marker(pixels.data(), stride).value; value && !value->epoch)
+        if (const auto value = sample_marker(pixels.data(), r.h264 ? FR_WIDTH * 4 : stride).value; value && !value->epoch)
             r.marker = value->frame;
         panel.image(pixels.data());
     }
@@ -336,10 +440,13 @@ private:
     SignalPipe pipe;
     SignalState state;
     const FrApi& api;
+    std::optional<RtcH264> media;
     std::unique_ptr<FrPeer, void(*)(FrPeer*)> peer;
     std::vector<std::uint8_t> pixels;
     std::optional<HostFeed> source;
     RtcStatus status;
+    unsigned budget = FR_MAX_BPS;
+    std::ofstream commands;
     Wakeup wake;
 };
 
@@ -353,6 +460,16 @@ const wchar_t* describe(std::string_view code)
         return L"信令收发超时，按 Esc 退出后可重新连接";
     if (code == "invalid_signaling")
         return L"收到无效信令，会话已停止";
+    if (code == "rtc_bridge_unavailable" || code == "rtc_bridge_version")
+        return L"请使用与程序一起构建的 flux_rtc.dll 并放在同一目录。";
+    if (code == "report_io")
+        return L"无法写入诊断文件，请检查输出目录和可用空间。";
+    if (code == "video_format_mismatch" || code == "h264_fmtp_mismatch")
+        return L"两端视频格式不匹配，请同时使用 --rtc-h264 或 --rtc。";
+    if (code == "nvenc_initialization" || code == "nvenc_submit_failed")
+        return L"NVENC 硬编码不可用。检查显卡和驱动，或在两端使用 --rtc 测试 VP8。";
+    if (code == "ffmpeg_initialization" || code == "ffmpeg_decode_failed")
+        return L"FFmpeg 未能解码 H.264，请检查构建依赖和码流。";
     if (code == "invalid_name")
         return L"会话名仅支持英文字母、数字、短横线和下划线";
     if (code == "ice_timeout" || code == "ice_failed" || code == "loopback_gathering_empty")
@@ -369,6 +486,10 @@ const char* connect(Report& report, RtcPanel& panel, std::wstring_view name)
     try {
         Session session(report, panel, name);
         return session.run();
+    } catch (const BridgeFailure& failure) {
+        return failure.reason;
+    } catch (const std::ios_base::failure&) {
+        return "report_io";
     } catch (const PipeTimeout&) {
         return "signaling_io_timeout";
     } catch (const PipeClosed&) {
@@ -386,19 +507,21 @@ const char* connect(Report& report, RtcPanel& panel, std::wstring_view name)
 
 } // namespace
 
-int run_rtc(bool host, int argc, wchar_t** argv)
+int run_rtc(int argc, wchar_t** argv, RtcDecoderFactory createDecoder)
 {
+    const bool host = !createDecoder;
+    const bool h264 = std::wstring_view(argv[1]) == L"--rtc-h264";
     if (argc < 3 || argc > 5 || (argc == 5 && std::wstring_view(argv[4]) != L"--snapshot")) {
-        std::puts("Host|Viewer --rtc NAME [DIRECTORY [--snapshot]]");
+        std::puts("Host|Viewer --rtc[-h264] NAME [DIRECTORY [--snapshot]]");
         return 2;
     }
     try {
-        Report report{host, argc >= 4 ? argv[3] : L"", argc == 5};
+        Report report{host, argc >= 4 ? argv[3] : L"", argc == 5, h264, createDecoder};
         if (argc >= 4 && !fs::is_directory(report.directory))
             throw std::invalid_argument("Missing output directory");
         winrt::check_bool(SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2));
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
-        RtcPanel panel(host);
+        RtcPanel panel(host, h264);
         const char* reason = connect(report, panel, argv[2]);
         const bool local = std::string_view(reason) == "local_close";
         const bool closed = local || std::string_view(reason) == "peer_close" ||

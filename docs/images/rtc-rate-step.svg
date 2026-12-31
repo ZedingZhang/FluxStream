@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="434" viewBox="0 0 1024 434" role="img" aria-labelledby="title desc">
+  <title id="title">WebRTC H.264 码率与关键帧实测</title>
+  <desc id="desc">上限从 8 降至 2 再升到 4 Mbps 后，稳态输出约为 3.49、1.91 和 3.34 Mbps。暂停 3.42 秒后，从 IDR 帧恢复。</desc>
+  <rect width="1024" height="434" rx="12" fill="#0e1926"/>
+  <g font-family="Segoe UI, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="16" fill="#acc3d5">
+  <text x="32" y="43" font-size="22" font-weight="600" fill="#edf5fb">H.264 / 1080p30</text>
+  <rect x="416" y="29" width="19" height="14" rx="2" fill="#4adbc3"/>
+  <text x="444" y="42">每秒输出</text>
+  <path d="M568 36L595 36" fill="none" stroke="#ffbd68" stroke-width="3"/>
+  <text x="604" y="42">NVENC 目标</text>
+  <path d="M761 36L792 36" fill="none" stroke="#84bafa" stroke-width="3" stroke-dasharray="7 4"/>
+  <text x="801" y="42">码率上限</text>
+  <text x="74" y="84">Mbps</text>
+  <text x="972" y="84" text-anchor="end" font-size="14">RTX 3060    /    NVENC</text>
+  <rect x="705.02" y="98" width="153.70" height="238" fill="#192d41"/>
+  <text x="781.87" y="218" text-anchor="middle" fill="#edf5fb" font-weight="600">暂停</text>
+  <text x="781.87" y="242" text-anchor="middle">3.42 s</text>
+  <text x="54" y="117" text-anchor="end">8</text>
+  <path d="M74 112L974 112" fill="none" stroke="#263c50" stroke-width="1"/>
+  <text x="54" y="173" text-anchor="end">6</text>
+  <path d="M74 168L974 168" fill="none" stroke="#263c50" stroke-width="1"/>
+  <text x="54" y="229" text-anchor="end">4</text>
+  <path d="M74 224L974 224" fill="none" stroke="#263c50" stroke-width="1"/>
+  <text x="54" y="285" text-anchor="end">2</text>
+  <path d="M74 280L974 280" fill="none" stroke="#263c50" stroke-width="1"/>
+  <text x="54" y="341" text-anchor="end">0</text>
+  <path d="M74 336L974 336" fill="none" stroke="#263c50" stroke-width="1"/>
+  <rect x="77" y="240.78" width="39" height="95.22" rx="2" fill="#4adbc3" fill-opacity=".83"/>
+  <rect x="122" y="237.89" width="39" height="98.11" rx="2" fill="#4adbc3" fill-opacity=".83"/>
+  <rect x="167" y="241.83" width="39" height="94.17" rx="2" fill="#4adbc3" fill-opacity=".83"/>
+  <rect x="212" y="236.27" width="39" height="99.73" rx="2" fill="#4adbc3" fill-opacity=".83"/>
+  <rect x="257" y="237.65" width="39" height="98.35" rx="2" fill="#4adbc3" fill-opacity=".83"/>
+  <rect x="310.72" y="288.37" width="39" height="47.63" rx="2" fill="#4adbc3" fill-opacity=".83"/>
+  <rect x="355.72" y="287.7" width="39" height="48.3" rx="2" fill="#4adbc3" fill-opacity=".83"/>
+  <rect x="400.72" y="279.04" width="39" height="56.96" rx="2" fill="#4adbc3" fill-opacity=".83"/>
+  <rect x="445.72" y="280.45" width="39" height="55.55" rx="2" fill="#4adbc3" fill-opacity=".83"/>
+  <rect x="509.27" y="240.62" width="39" height="95.38" rx="2" fill="#4adbc3" fill-opacity=".83"/>
+  <rect x="554.27" y="244.24" width="39" height="91.76" rx="2" fill="#4adbc3" fill-opacity=".83"/>
+  <rect x="599.27" y="237.28" width="39" height="98.72" rx="2" fill="#4adbc3" fill-opacity=".83"/>
+  <rect x="644.27" y="246.08" width="39" height="89.92" rx="2" fill="#4adbc3" fill-opacity=".83"/>
+  <rect x="861.72" y="258.5" width="39" height="77.5" rx="2" fill="#4adbc3" fill-opacity=".83"/>
+  <rect x="906.72" y="237.15" width="39" height="98.85" rx="2" fill="#4adbc3" fill-opacity=".83"/>
+  <path d="M74 112 H307.72 V280 H506.27 V224 H705.02 V336 H858.72 V224 H974" fill="none" stroke="#84bafa" stroke-dasharray="7 5" stroke-width="2.5"/>
+  <path d="M77 161.72L116 161.72" fill="none" stroke="#ffbd68" stroke-width="3.5"/>
+  <path d="M122 141.51L161 141.51" fill="none" stroke="#ffbd68" stroke-width="3.5"/>
+  <path d="M167 133.24L206 133.24" fill="none" stroke="#ffbd68" stroke-width="3.5"/>
+  <path d="M212 125.14L251 125.14" fill="none" stroke="#ffbd68" stroke-width="3.5"/>
+  <path d="M257 122L296 122" fill="none" stroke="#ffbd68" stroke-width="3.5"/>
+  <path d="M310.72 289.33L349.72 289.33" fill="none" stroke="#ffbd68" stroke-width="3.5"/>
+  <path d="M355.72 287.16L394.72 287.16" fill="none" stroke="#ffbd68" stroke-width="3.5"/>
+  <path d="M400.72 280L439.72 280" fill="none" stroke="#ffbd68" stroke-width="3.5"/>
+  <path d="M445.72 280L484.72 280" fill="none" stroke="#ffbd68" stroke-width="3.5"/>
+  <path d="M509.27 243.91L548.27 243.91" fill="none" stroke="#ffbd68" stroke-width="3.5"/>
+  <path d="M554.27 225.24L593.27 225.24" fill="none" stroke="#ffbd68" stroke-width="3.5"/>
+  <path d="M599.27 224L638.27 224" fill="none" stroke="#ffbd68" stroke-width="3.5"/>
+  <path d="M644.27 224L683.27 224" fill="none" stroke="#ffbd68" stroke-width="3.5"/>
+  <path d="M861.72 224L900.72 224" fill="none" stroke="#ffbd68" stroke-width="3.5"/>
+  <path d="M906.72 224L945.72 224" fill="none" stroke="#ffbd68" stroke-width="3.5"/>
+  <text x="54" y="366" text-anchor="end" font-size="15">IDR</text>
+  <path d="M74 361L974 361" fill="none" stroke="#263c50" stroke-width="1"/>
+  <circle cx="158.07" cy="361" r="5" fill="#edf5fb"/>
+  <circle cx="186.53" cy="361" r="5" fill="#edf5fb"/>
+  <circle cx="276.88" cy="361" r="5" fill="#edf5fb"/>
+  <circle cx="366.85" cy="361" r="5" fill="#edf5fb"/>
+  <circle cx="456.8" cy="361" r="5" fill="#edf5fb"/>
+  <circle cx="546.8" cy="361" r="5" fill="#edf5fb"/>
+  <circle cx="636.8" cy="361" r="5" fill="#edf5fb"/>
+  <circle cx="860.8" cy="361" r="5" fill="#edf5fb"/>
+  <circle cx="950.04" cy="361" r="5" fill="#edf5fb"/>
+  <text x="74" y="393" text-anchor="middle">0</text>
+  <text x="164" y="393" text-anchor="middle">2</text>
+  <text x="254" y="393" text-anchor="middle">4</text>
+  <text x="344" y="393" text-anchor="middle">6</text>
+  <text x="434" y="393" text-anchor="middle">8</text>
+  <text x="524" y="393" text-anchor="middle">10</text>
+  <text x="614" y="393" text-anchor="middle">12</text>
+  <text x="704" y="393" text-anchor="middle">14</text>
+  <text x="794" y="393" text-anchor="middle">16</text>
+  <text x="884" y="393" text-anchor="middle">18</text>
+  <text x="974" y="393" text-anchor="middle">20</text>
+  <text x="974" y="418" text-anchor="middle" font-size="14">秒</text>
+  </g>
+</svg>

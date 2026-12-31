@@ -4,7 +4,7 @@
 
 在同一台电脑上打开两个独立程序。Host 显示滚动代码、中文表格和 CAD 尺寸标注，Viewer 接收压缩视频。用户在 Viewer 点击、拖动、键入，Host 的测试画布响应。把视频预算从 8 Mbps 降到 2 Mbps，切换普通编码、边缘检测和 AI 三种策略，检查小数点、负号、括号和汉字笔画能否保留。最后导出同一帧的原图、解码图、局部放大图和延迟分布。
 
-> 第一个技术决策是把 AI 放到发送端。文字位置由模型判断，像素仍由原图编码，接收端不需要模型。先让手工指定的文字区域取得可测收益，再投入训练。本文给出设计目标与实验参数。已有的实测记录包括[采集与预览](week-01.md)、[硬编码与局部画质](week-02.md)、[双进程本机视频](week-03.md)和[WebRTC 回环](week-04.md)。
+> 第一个技术决策是把 AI 放到发送端。文字位置由模型判断，像素仍由原图编码，接收端不需要模型。先让手工指定的文字区域取得可测收益，再投入训练。本文给出设计目标与实验参数。已有的实测记录包括[采集与预览](week-01.md)、[硬编码与局部画质](week-02.md)、[双进程本机视频](week-03.md)、[WebRTC 回环](week-04.md)和[WebRTC 硬编码与码率控制](week-05.md)。
 
 配套的[单人开发计划](roadmap.md)给出 12 周里程碑、首周日程、风险和逐项验收。
 
@@ -58,7 +58,7 @@ NVENC H.264 ◄─────────────────────�
 
 主程序用 CMake Presets 固定 x64 Release 与 RelWithDebInfo。第 1 周同时检查 Windows SDK、C++/WinRT、GPU 驱动、Video Codec SDK API 版本、FFmpeg 解码器、Python 及可用空间。AI 阶段再锁定兼容的 CUDA、TensorRT、PyTorch、ONNX opset。把具体版本、提交号、编译参数和 GPU LUID 写入每份实验清单。
 
-W04 的 [rtc_bridge](../rtc_bridge/README.md) 由 GN 和 Ninja 用 Chromium clang-cl、libc++ 编译，链接固定版本的 [libwebrtc M161 预编译静态库](https://github.com/shiguredo-webrtc-build/webrtc-build/releases/tag/m161.8219.0.0)。CMake 构建的 MSVC 程序通过 C ABI 使用不透明句柄、轮询和显式释放函数。模块之间只传定长数据和借用的缓冲区，不跨边界传 STL、异常或转移堆内存释放责任。若要从上游源码重建库，另需按[原生构建说明](https://webrtc.github.io/webrtc-org/native-code/development/)同步完整工具链。后续 GPU 模式将通过 COM 引用约定交接 D3D 纹理。
+W04 的 [rtc_bridge](../rtc_bridge/README.md) 由 GN 和 Ninja 用 Chromium clang-cl、libc++ 编译，链接固定版本的 [libwebrtc M161 预编译静态库](https://github.com/shiguredo-webrtc-build/webrtc-build/releases/tag/m161.8219.0.0)。CMake 构建的 MSVC 程序通过 C ABI 使用不透明句柄、轮询和显式释放函数。模块之间只传定长数据和借用的缓冲区，不跨边界传 STL、异常或转移堆内存释放责任。若要从上游源码重建库，另需按[原生构建说明](https://webrtc.github.io/webrtc-org/native-code/development/)同步完整工具链。W05 由 Host 的纹理池持有 COM 引用，适配层仅借用纹理，最后一个原生帧引用释放时归还槽位。
 
 ## 3. 采集、编码和渲染
 
@@ -112,6 +112,12 @@ W04 的 [rtc_bridge](../rtc_bridge/README.md) 由 GN 和 Ninja 用 Chromium clan
 W04 已实现只读阶段。Host 在独立线程上生成 720p30 测试图并读回 BGRA，适配层转 I420 后交给 VP8 编码器。Viewer 从解码回调取最新图像。控制通道只交换一次 ping 和 pong。退出时停止源线程、释放轨道和连接并清空面板。详细判定条件见[回环实测](week-04.md)。
 
 ### 4.2 硬件编解码适配
+
+**W05 发送端已接通。** `--rtc-h264` 使用固定 1920×1080、30 fps 的自绘源。Host 把 BGRA 在 GPU 上转为 NV12，复制到四个独立纹理槽之一，用 `kNative` 引用交给编码器。每次发送只允许一个访问单元等待 NVENC 完成，再调用 WebRTC 编码回调。Host 的面板显示计数，避免为预览把整帧读回 CPU。
+
+当前只协商 H.264 High Level 4.0（`640028`）和分包模式 1。核对远端 SDP、实际使用的 RTP 编解码器统计和编码出的 SPS。双方参数不匹配时结束会话并报告原因，可显式重启两端的 `--rtc` VP8 模式。Viewer 通过 FFmpeg 软件解码后将 I420 交给接收轨道。[W05 实测](week-05.md)覆盖目标码率调整、暂停和请求 IDR。下一步接入硬件解码并验证 1080p60 所需的等级协商。
+
+**实现及后续验证要点**
 
 1. 先让 720p30 的 I420 测试图经内置 VP8 传输，排除 ICE 和信令问题。再在 [PeerConnectionFactory](https://webrtc.googlesource.com/src/+/refs/heads/main/api/create_peerconnection_factory.h) 注入编码器和解码器工厂，显式保留已知可用的软件测试路径。记录实际协商的 codec、profile、level、硬件设备与回退原因。
 2. 将自有纹理槽包装成 [kNative VideoFrameBuffer](https://webrtc.googlesource.com/src/+/refs/heads/main/api/video/video_frame_buffer.h)，编码器声明原生句柄支持。实现 ToI420 供兼容与调试，统计转换、裁剪和隐式回读。正常 GPU 测试要求整帧 CPU 回读为 0。先在 GPU 上固定输出尺寸，不让意外的自适应缩放触发 CPU 转换。

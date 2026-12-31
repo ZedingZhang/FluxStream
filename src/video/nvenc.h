@@ -14,6 +14,7 @@ namespace flux {
 struct EncoderConfig {
     unsigned width = 1920, height = 1080, bitrate = 2'000'000, fps = 30;
     bool qpMap = false, async = true, bgra = false;
+    unsigned level = 0; // H.264 level_idc, zero selects automatically.
 };
 
 struct AccessUnit {
@@ -30,8 +31,11 @@ class NvEncoder {
 public:
     NvEncoder(const Device& gpu, EncoderConfig config);
     ~NvEncoder();
+    // Hardware capabilities and initial settings, including the starting bitrate.
     std::string capabilities_json() const;
     bool can_submit() const;
+    // Receive all submitted pictures first. Pause by withholding input.
+    void reconfigure(unsigned bitrate);
     void submit(ID3D11Texture2D* input, std::uint64_t frame, bool forceIdr,
                 std::span<const std::int8_t> qp = {});
     // On shutdown call finish() once, then receive(true) until empty.

@@ -24,7 +24,7 @@ struct Device {
     std::shared_ptr<ReadTotals> reads = std::make_shared<ReadTotals>();
 };
 
-enum class ReadArea { BgraFrame, Marker, LumaPlane };
+enum class ReadArea { BgraFrame, Marker, LumaPlane, Nv12Frame };
 
 class MappedRead {
 public:

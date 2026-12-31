@@ -1,4 +1,5 @@
 #include "rtc_panel.h"
+#include "flux_rtc.h"
 
 #include <d2d1.h>
 #include <dwmapi.h>
@@ -12,6 +13,7 @@
 #include <format>
 #include <string_view>
 #include <vector>
+#include <utility>
 
 namespace flux {
 namespace {
@@ -28,7 +30,6 @@ constexpr Color bar = 0x101B29, field = 0x0C1521, line = 0x273A4B;
 constexpr Color ink = 0xE4EFF8, muted = 0x94AFC2, mint = 0x5DE1C5;
 constexpr Color blue = 0x82CBFF, amber = 0xFFBC72, red = 0xFF897D;
 constexpr int header = 60, footer = 80;
-constexpr UINT width = 1280, height = 720;
 enum Font { title, label, value, number, detail, fontCount };
 
 struct PhaseLabel {
@@ -50,7 +51,9 @@ PhaseLabel describe(RtcPhase phase, bool host)
 } // namespace
 
 struct RtcPanel::Impl {
-    bool host;
+    bool host, h264;
+    const UINT width, height;
+    unsigned command = 0;
     HWND window = nullptr;
     D2D1_SIZE_U bounds{};
     bool closed = false;
@@ -62,7 +65,8 @@ struct RtcPanel::Impl {
     ComPtr<ID2D1HwndRenderTarget> screen;
     ComPtr<ID2D1Bitmap> video;
 
-    explicit Impl(bool sender) : host(sender)
+    Impl(bool sender, bool hardware) : host(sender), h264(hardware),
+        width(hardware ? FR_WIDTH : 1280), height(hardware ? FR_HEIGHT : 720)
     {
         check_hresult(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory.GetAddressOf()));
         ComPtr<IDWriteFactory> writer;
@@ -115,7 +119,7 @@ struct RtcPanel::Impl {
     void set_title() const
     {
         const auto text = std::format(L"FluxStream | {} · {}", host ? L"Host" : L"Viewer",
-                                      describe(status.phase, host).name);
+                                      status.paused ? Text(L"已暂停") : describe(status.phase, host).name);
         check_bool(SetWindowTextW(window, text.c_str()));
     }
 
@@ -148,6 +152,11 @@ struct RtcPanel::Impl {
             return 0;
         }
         case WM_KEYDOWN:
+            if (self->h264 && self->host && !(data & (1 << 30)) &&
+                (key == 'R' || key == VK_SPACE || (key >= '1' && key <= '3'))) {
+                self->command = static_cast<unsigned>(key);
+                return 0;
+            }
             if (key != VK_ESCAPE)
                 break;
             [[fallthrough]];
@@ -199,16 +208,17 @@ struct RtcPanel::Impl {
         target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         const auto [w, h] = target.GetSize();
         const float bottom = h - footer;
+        const bool telemetry = host && h264;
         auto phase = status.phase;
         // Neither a local source image nor a successful signaling exchange proves media transport.
         if (phase == RtcPhase::live &&
-            (!status.pair || !status.channel || !status.control || !status.frames || pixels.empty()))
+            (!status.pair || !status.channel || !status.control || !status.frames || (!telemetry && !status.paused && pixels.empty())))
             phase = RtcPhase::connecting;
         const auto state = describe(phase, host);
         const bool active = phase == RtcPhase::connecting || phase == RtcPhase::live;
         const bool pair = active && status.pair;
         const bool open = active && status.channel;
-        if (phase == RtcPhase::live) {
+        if (phase == RtcPhase::live && !telemetry && !status.paused) {
             if (!bitmap) {
                 const auto props = D2D1::BitmapProperties(
                     D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
@@ -238,7 +248,26 @@ struct RtcPanel::Impl {
 
         target.BeginDraw();
         target.Clear(ColorF(field));
-        if (phase == RtcPhase::live) {
+        if (phase == RtcPhase::live && telemetry) {
+            const float cy = (header + bottom) * .5f;
+            const float margin = w * .075f;
+            text(margin, w, cy - 104, L"发送端  /  H.264 High 4.0", title, ink);
+            text(margin, w - margin, cy - 104, std::format(L"码率上限  {} Mbps", status.budget_bps / 1'000'000),
+                 value, blue, DWRITE_TEXT_ALIGNMENT_TRAILING);
+            text(margin, w, cy - 69, L"D3D11  →  NV12  →  NVENC  →  WebRTC", value, muted);
+            const auto metric = [&](float left, Text name, Text numberText, Color color) {
+                const float right = left + (w - margin * 2) / 4 - 10;
+                box(left, cy - 28, right, cy + 58, bar);
+                text(left + 14, right, cy - 4, name, label, muted);
+                text(left + 14, right, cy + 30, numberText, number, color);
+            };
+            const float column = (w - margin * 2) / 4;
+            metric(margin, L"编码目标", std::format(L"{:.2f} Mbps", status.paused ? 0.0 : status.applied_bps / 1e6), mint);
+            metric(margin + column, L"编码完成", std::to_wstring(status.encoded), ink);
+            metric(margin + column * 2, L"IDR 关键帧", std::to_wstring(status.idrs), blue);
+            metric(margin + column * 3, L"转为 I420", std::to_wstring(status.readbacks), status.readbacks ? amber : mint);
+            text(margin, w, cy + 102, L"1 / 2 / 3   切换 8 / 2 / 4 Mbps      R   请求关键帧      空格   暂停或恢复", value, muted);
+        } else if (phase == RtcPhase::live && !status.paused) {
             const float scale = std::min(w / width, (bottom - header) / height);
             const float x = (w - scale * width) / 2, y = (bottom + header - scale * height) / 2;
             target.DrawBitmap(bitmap.Get(), RectF(x, y, w - x, bottom + header - y));
@@ -254,10 +283,12 @@ struct RtcPanel::Impl {
             }
             for (float x : {cx - 13, cx, cx + 13})
                 dot(x, cy - 41, 2.5f, state.color);
-            text(16, w - 16, cy + 9, state.message, title, ink, DWRITE_TEXT_ALIGNMENT_CENTER);
+            text(16, w - 16, cy + 9, status.paused ? L"视频已暂停" : state.message, title, ink, DWRITE_TEXT_ALIGNMENT_CENTER);
             Text note = status.reason;
             if (phase == RtcPhase::waiting)
                 note = L"请在本机启动另一端，使用相同的会话名。";
+            else if (status.paused)
+                note = L"等待 Host 恢复发送";
             else if (active)
                 note = !pair ? L"正在验证 ICE 候选对" : !open ? L"正在打开控制通道" :
                        !status.control ? L"等待控制应答" : L"等待视频首帧";
@@ -274,10 +305,11 @@ struct RtcPanel::Impl {
         }
         text(61, 148, 30, host ? L"Host" : L"Viewer", title, ink);
         box(158, 19, 159, 41, line);
-        text(179, w - 150, 30, host ? L"WebRTC    /    VP8 软件编码    /    720p30" :
-                                      L"WebRTC    /    VP8 软件解码    /    720p30", value, muted);
+        const Text mode = h264 ? (host ? L"WebRTC  /  H.264 NVENC  /  1080p30" : L"WebRTC  /  H.264 软件解码  /  1080p30")
+                               : (host ? L"WebRTC    /    VP8 软件编码    /    720p30" : L"WebRTC    /    VP8 软件解码    /    720p30");
+        text(179, w - 150, 30, mode, value, muted);
         dot(w - (phase == RtcPhase::live ? 122 : phase == RtcPhase::disconnected ? 82 : 97), 30, 4, state.color);
-        text(w - 136, w - 22, 30, state.name, value, state.color, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        text(w - 136, w - 22, 30, status.paused ? L"已暂停" : state.name, value, status.paused ? amber : state.color, DWRITE_TEXT_ALIGNMENT_TRAILING);
 
         box(0, bottom, w, h, bar);
         box(0, bottom, w, bottom + 1, line);
@@ -302,7 +334,7 @@ struct RtcPanel::Impl {
     }
 };
 
-RtcPanel::RtcPanel(bool host) : impl_(std::make_unique<Impl>(host)) {}
+RtcPanel::RtcPanel(bool host, bool h264) : impl_(std::make_unique<Impl>(host, h264)) {}
 RtcPanel::~RtcPanel() = default;
 
 bool RtcPanel::pump()
@@ -319,11 +351,13 @@ bool RtcPanel::pump()
     return !impl_->closed;
 }
 
+unsigned RtcPanel::take_key() { return std::exchange(impl_->command, 0); }
+
 void RtcPanel::image(const std::uint8_t* bgra)
 {
     if (impl_->status.phase == RtcPhase::disconnected || impl_->status.phase == RtcPhase::failed)
         return;
-    impl_->pixels.assign(bgra, bgra + width * height * 4);
+    impl_->pixels.assign(bgra, bgra + impl_->width * impl_->height * 4);
     InvalidateRect(impl_->window, nullptr, FALSE);
 }
 
@@ -331,11 +365,12 @@ void RtcPanel::update(const RtcStatus& status)
 {
     if (impl_->status == status)
         return;
-    const bool changed = impl_->status.phase != status.phase;
+    const bool changed = impl_->status.phase != status.phase || impl_->status.paused != status.paused;
     impl_->status = status;
     if (changed)
         impl_->set_title();
-    if (status.phase == RtcPhase::waiting || status.phase == RtcPhase::disconnected || status.phase == RtcPhase::failed)
+    if (status.paused || status.phase == RtcPhase::waiting ||
+        status.phase == RtcPhase::disconnected || status.phase == RtcPhase::failed)
         impl_->pixels.clear();
     InvalidateRect(impl_->window, nullptr, FALSE);
 }

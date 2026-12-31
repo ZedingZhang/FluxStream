@@ -242,8 +242,8 @@ int wmain(int argc, wchar_t** argv)
 {
     using namespace flux;
     const std::wstring_view command = argc > 1 ? argv[1] : L"";
-    if (command == L"--rtc")
-        return run_rtc(true, argc, argv);
+    if (command == L"--rtc" || command == L"--rtc-h264")
+        return run_rtc(argc, argv, nullptr);
     if (command == L"--version") {
         std::puts("FluxStream Host " FLUXSTREAM_VERSION);
         return 0;
@@ -254,7 +254,8 @@ int wmain(int argc, wchar_t** argv)
         !((argc == 5 || argc == 6) && command == L"--capture-test")) {
         std::puts("Host [--version | --diagnose | --capture-test SECONDS DIRECTORY SEED [RESIZES] | "
                   "--encoder-probe DIRECTORY SEED | --qp-check DIRECTORY SEED | "
-                  "--local-video NAME [720|1080 [DIRECTORY SEED]] | --rtc NAME [DIRECTORY [--snapshot]]]");
+                  "--local-video NAME [720|1080 [DIRECTORY SEED]] | --rtc NAME [DIRECTORY [--snapshot]] | "
+                  "--rtc-h264 NAME [DIRECTORY [--snapshot]]]");
         return command == L"--help" ? 0 : 2;
     }
     try {
