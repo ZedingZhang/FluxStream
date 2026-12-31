@@ -13,7 +13,8 @@ public:
     Canvas();
     ~Canvas();
 
-    void render(IDXGISurface* surface, std::uint32_t frameId, std::uint8_t epoch, std::uint32_t seed);
+    void render(IDXGISurface* surface, std::uint32_t frameId, std::uint8_t epoch,
+                std::uint32_t seed, bool drawMarker = true);
     void reset();
 
 private:

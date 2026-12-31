@@ -26,7 +26,7 @@
 
 ## 当前条件与目标
 
-仓库已实现 Host 测试画布、WGC 窗口采集和独立预览窗口。Viewer 仍为版本入口。构建命令见[项目首页](../README.md)，第 1 周结果与计时方法见[实测说明](week-01.md)。
+仓库已实现 Host 测试画布、WGC 采集、独立预览、NVENC 硬编码与固定选区画质对照。Viewer 仍为版本入口。构建命令见[项目首页](../README.md)，测量口径与结果见[第 1 周采集](week-01.md)和[第 2 周编码](week-02.md)。
 
 首版针对单台 Windows 11 电脑和支持 H.264 硬件编解码的 NVIDIA 显卡。先实现 Win32 测试窗口，设置界面、系统音频和双机功能后置。
 
@@ -56,7 +56,7 @@ FluxStream/
 
 ## 快速验证约定
 
-以下命令在已启用 MSVC x64 的项目根目录 PowerShell 中运行。当前 lab 脚本支持 doctor 与 capture 两种场景。第 2 周以后的命令为开发计划，随相应功能逐步实现。
+以下命令在已启用 MSVC x64 的项目根目录 PowerShell 中运行。当前 lab 脚本支持 doctor、capture、encoder-probe 和 qp-check。第 3 周起的场景随相应功能逐步实现。
 
 ```powershell
 cmake --preset win-release
@@ -64,6 +64,9 @@ cmake --build --preset win-release
 ctest --preset win-release --output-on-failure --no-tests=error
 pwsh -File tools/lab.ps1 -Case doctor
 pwsh -File tools/lab.ps1 -Case capture
+pwsh -File tools/setup-video.ps1
+pwsh -File tools/lab.ps1 -Case encoder-probe
+pwsh -File tools/lab.ps1 -Case qp-check
 ```
 
 验证脚本负责启动与关闭测试程序，限制运行时长，将日志和结果保存到 `runs/<run_id>/`。本周只启动 Host 的两个窗口。每周工作结束时保存能运行的版本、环境清单和一次基准。单元测试可以在无桌面环境运行，WGC 与呈现测试需要交互式桌面。
@@ -110,16 +113,18 @@ pwsh -File tools/lab.ps1 -Case capture
 
 ### 自动验证
 
-- [ ] `ctest --preset win-release -R "qp_map|resource_lifetime" --no-tests=error` 校验 1080p 的 8,160 项、边界与重用。
-- [ ] `pwsh -File tools/lab.ps1 -Case encoder-probe` 在新目录生成本次样片，由脚本自动调用 `ffprobe -v error -show_entries stream=codec_name,width,height,has_b_frames -of json "$runDir/sample.h264"` 验证 H.264、尺寸与无 B 帧。
+- [x] `ctest --preset win-release -R "qp_map|resource_lifetime" --no-tests=error` 校验 1080p 的 8,160 项、边界与重用。
+- [x] `pwsh -File tools/lab.ps1 -Case encoder-probe` 在新目录生成本次样片，由脚本自动调用 `ffprobe -v error -show_entries stream=codec_name,width,height,has_b_frames -of json "$runDir/sample.h264"` 验证 H.264、尺寸与无 B 帧。
 
 ### 自动化场景验收
 
-- [ ] `pwsh -File tools/lab.ps1 -Case qp-check` 在独立目录重新生成四组样片并解码，验证左右交换后的局部误差变化，输出驱动、码率、原始测量和可用性结论。
+- [x] `pwsh -File tools/lab.ps1 -Case qp-check` 在独立目录重新生成四组样片并解码，验证左右交换后的局部误差变化，输出驱动、码率、原始测量和可用性结论。
 
 ### 人工验收
 
 - [ ] 检查灰阶、红蓝通道、暗部和小字。若目标区域改善没有跟随交换，标记 QP 路线待排查，暂缓模型训练。
+
+实机已检查解码截图与色条。目标区改善随左右交换，且存在背景画质代价。后续在 W08 使用 OCR 和独立背景指标判断训练价值。结果与限制见[第 2 周实测](week-02.md)。
 
 ## 阶段 3 · W03 · 双进程视频闭环
 

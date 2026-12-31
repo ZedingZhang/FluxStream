@@ -2,13 +2,15 @@
 
 Windows 低延迟远程桌面项目，探索 GPU 视频加速和低码率下的文字保真。
 
-**第 1 周已实现本机窗口采集和预览。** Host 在两个独立窗口中绘制测试画布与采集结果。画面来自 Windows Graphics Capture（WGC）返回的真实帧，采集源仅限 Host 自己的窗口。Viewer 目前只有版本入口。编码、网络传输、远程控制和 AI 推理将在后续阶段开发。
+**第 2 周已打通窗口采集到 H.264 硬编码。** Host 用 Windows Graphics Capture（WGC）采集自有测试窗口，D3D11 将 BGRA 转为 NV12，NVENC 输出可独立解码的码流。1080p30、目标 2 Mbps 的固定选区实验显示，降低局部量化参数能减少目标区域的亮度误差，另一侧误差会增加。[查看第 2 周实测](docs/week-02.md)。
+
+默认运行 Host 会显示源画布与预览窗口。编码与画质对照由下面的脚本启动。Viewer 目前只有版本入口，双进程视频传输和 AI 推理将在后续阶段开发。
 
 ![通过 WGC 采集的测试画布，包括机械图、代码、滚动检测记录与色条](docs/images/capture-preview.png)
 
 ## 构建与运行
 
-使用 Windows 11 x64、Visual Studio 2022 的 C++ 桌面工具、Windows SDK（包含 C++/WinRT）、CMake 3.23+ 和 Ninja。预览要求硬件 D3D11 与可交互桌面。当前不依赖 CUDA、FFmpeg 或完整 WebRTC。
+使用 Windows 11 x64、Visual Studio 2022 的 C++ 桌面工具、Windows SDK（包含 C++/WinRT）、CMake 3.23+ 和 Ninja。首次配置从 [nv-codec-headers](https://github.com/FFmpeg/nv-codec-headers/tree/e844e5b26f46bb77479f063029595293aa8f812d) 下载一个头文件，并根据 [deps.lock.json](deps.lock.json) 校验 SHA-256。预览需要硬件 D3D11 和可交互桌面。编码测试还需要支持 NVENC API 13.0、H.264 和异步事件的 NVIDIA GPU 及驱动。
 
 在 x64 Developer PowerShell 中运行以下命令。
 
@@ -25,6 +27,20 @@ ctest --preset win-release
 
 ## 诊断与验收
 
+### 硬编码与区域画质
+
+在项目根目录使用 PowerShell 7.2+。如果 PATH 已有可用的 ffmpeg 和 ffprobe，可以跳过第一行。安装脚本将固定版本解压到项目的 `out/tools/`，不会修改系统 PATH。
+
+```powershell
+pwsh -NoProfile -File tools/setup-video.ps1
+pwsh -NoProfile -File tools/lab.ps1 -Case encoder-probe
+pwsh -NoProfile -File tools/lab.ps1 -Case qp-check
+```
+
+`encoder-probe` 录制 10 秒自绘窗口。打开本次运行目录中的 `sample.mp4` 可直接播放，`sample.h264` 是原始码流。`qp-check` 离屏生成四组相同内容，逐帧解码并输出 `metrics.json`、局部误差记录和无损亮度参考。每次运行都会打印新的目录路径。仓库附带一份[实机 H.264 样片](docs/samples/720p30.h264)和[逐帧对照数据](docs/samples/qp-swap.csv)。
+
+### 采集与预览
+
 ```powershell
 .\out\build\win-release\Host.exe --diagnose
 pwsh -NoProfile -File tools/lab.ps1 -Case doctor
@@ -33,7 +49,7 @@ pwsh -NoProfile -File tools/lab.ps1 -Case capture -Seconds 30 -ResizeCount 120
 pwsh -NoProfile -File tools/lab.ps1 -Case capture
 ```
 
-脚本使用 PowerShell 7.2+。日常检查可运行 15 秒，30 秒的压力测试切换 120 次源窗口尺寸，完整验收默认 180 秒。运行期间保持桌面解锁，并让脚本自动移动、缩放、最小化和恢复两个窗口。测试只截取本程序的画面。结果写入独立的 `runs/<run_id>/`，不会进入版本控制。
+日常检查可运行 15 秒，30 秒的压力测试切换 120 次源窗口尺寸，完整验收默认 180 秒。运行期间保持桌面解锁，并让脚本自动移动、缩放、最小化和恢复两个窗口。测试只截取本程序的画面。结果写入独立的 `runs/<run_id>/`，不会进入版本控制。
 
 - [第 1 周实现和测试说明](docs/week-01.md)涵盖帧标记、时延口径、截图和已知限制。
 - [WebRTC 最小构建](rtc_bridge/README.md)说明如何用 GN 验证锁定版本的两个源码组件。

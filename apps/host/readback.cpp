@@ -24,17 +24,6 @@ ComPtr<ID3D11Texture2D> staging(const Device& gpu, UINT width, UINT height)
     return copy;
 }
 
-struct Mapped {
-    ID3D11DeviceContext* context;
-    ID3D11Texture2D* texture;
-    D3D11_MAPPED_SUBRESOURCE view{};
-
-    Mapped(const Device& gpu, ID3D11Texture2D* input) : context(gpu.context.Get()), texture(input)
-    {
-        check_hresult(context->Map(texture, 0, D3D11_MAP_READ, 0, &view));
-    }
-    ~Mapped() { context->Unmap(texture, 0); }
-};
 } // namespace
 
 Readback::Readback(const Device& gpu) : gpu_(gpu), strip_(staging(gpu, strip_width, strip_height)) {}
@@ -43,7 +32,7 @@ MarkerSample Readback::marker(ID3D11Texture2D* frame)
 {
     const D3D11_BOX box{0, 0, 0, strip_width, strip_height, 1};
     gpu_.context->CopySubresourceRegion(strip_.Get(), 0, 0, 0, 0, frame, 0, &box);
-    const Mapped mapped(gpu_, strip_.Get());
+    const MappedRead mapped(gpu_, strip_.Get(), ReadArea::Marker);
     return sample_marker(static_cast<const BYTE*>(mapped.view.pData), mapped.view.RowPitch);
 }
 
@@ -72,7 +61,7 @@ void Readback::save_preview(IDXGISurface* surface, const std::filesystem::path& 
     check_hresult(frame->SetPixelFormat(&format));
     if (format != GUID_WICPixelFormat32bppBGRA)
         throw std::runtime_error("PNG encoder rejected BGRA");
-    const Mapped mapped(gpu_, copy.Get());
+    const MappedRead mapped(gpu_, copy.Get(), ReadArea::BgraFrame);
     const auto bytes = static_cast<const BYTE*>(mapped.view.pData);
     std::vector<BYTE> pixels(desc.Width * 4 * desc.Height);
     for (UINT y = 0; y < desc.Height; ++y)

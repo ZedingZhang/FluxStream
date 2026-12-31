@@ -354,7 +354,7 @@ void Canvas::reset()
 }
 
 void Canvas::render(IDXGISurface* surface, std::uint32_t frameId, std::uint8_t epoch,
-                    std::uint32_t seed)
+                    std::uint32_t seed, bool drawMarker)
 {
     impl_->bind(surface);
     const auto frame = make_frame(frameId, epoch, seed);
@@ -375,7 +375,7 @@ void Canvas::render(IDXGISurface* surface, std::uint32_t frameId, std::uint8_t e
     target->SetTransform(D2D1::Matrix3x2F::Identity());
     target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
     const std::uint64_t marker = encode_marker(frameId, epoch);
-    for (unsigned bit = 0; bit < marker_bits; ++bit) {
+    for (unsigned bit = 0; drawMarker && bit < marker_bits; ++bit) {
         impl_->box(static_cast<float>(bit * cell_width), 0, cell_width, strip_height,
                    ((marker >> bit) & 1u) ? 0xFFFFFF : 0x000000);
     }

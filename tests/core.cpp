@@ -1,5 +1,6 @@
 #include "capture/frame_id.h"
 #include "capture/timing.h"
+#include "video/annex_b.h"
 
 #include <array>
 #include <cstdio>
@@ -36,6 +37,16 @@ int main(int argc, char** argv)
         REQUIRE(thirty.due(0));
         REQUIRE(!thirty.due(33333));
         REQUIRE(thirty.due(33334));
+    } else if (test == "annex_b") {
+        constexpr std::uint8_t key[]{0,0,0,1,0x67,0x64,0,0,1,0x68,0x80,0,0,1,0x65,0x88};
+        constexpr std::uint8_t p[]{0,0,1,0x41,0,0,3,1,0x65};
+        REQUIRE(nal_types(key).complete(true));
+        REQUIRE(!nal_types(key).complete(false));
+        REQUIRE(!nal_types(std::span(key).subspan(6)).complete(true));
+        REQUIRE(!nal_types(std::span(key).first(14)).complete(true));
+        REQUIRE(nal_types(p).complete(false));
+        REQUIRE(!nal_types(p).complete(true));
+        REQUIRE(!nal_types({}).complete(false));
     } else if (test == "frame_id") {
         REQUIRE(!decode_marker(0));
         constexpr unsigned pitch = strip_width * 4 + 64;

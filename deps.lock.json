@@ -7,6 +7,15 @@
     "cmake": "3.31.6",
     "ninja": "1.11.1"
   },
+  "nvcodec": {
+    "tag": "n13.0.19.0",
+    "revision": "e844e5b26f46bb77479f063029595293aa8f812d",
+    "header_sha256": "4fe4094541ef0f8a13249d97a8692dc5f835a6e9dd42eeadb3e2f7321d54dc7e"
+  },
+  "ffmpeg": {
+    "version": "9.1",
+    "windows_essentials_sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
+  },
   "webrtc": {
     "revision": "9c32e0df59a8c19b7f8d25255da1b9e911fc29fa",
     "depot_tools_revision": "5155865cca5e79641f6f1c731279a428e2aa1b63",

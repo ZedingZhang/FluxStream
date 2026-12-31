@@ -3,6 +3,7 @@
 #ifdef _WIN32
 #include "canvas.h"
 #include "display.h"
+#include "encode_lab.h"
 #include "lab.h"
 #include "capture/window_capture.h"
 
@@ -82,7 +83,7 @@ bool pump()
     return true;
 }
 
-int run(const Device& gpu, Readback& readback, Lab* lab)
+int run(const Device& gpu, Readback& readback, Lab* lab, LiveProbe* probe = nullptr)
 {
     WNDCLASSW wc{};
     wc.hInstance = GetModuleHandleW(nullptr);
@@ -97,7 +98,7 @@ int run(const Device& gpu, Readback& readback, Lab* lab)
                   work.left + 24, work.top + 32, 1280, 720);
     Window output(L"FluxStream | WGC preview   ·   Esc to exit", WS_OVERLAPPEDWINDOW,
                   std::max(work.left, work.right - 870), std::max(work.top, work.bottom - 550), 846, 508);
-    const auto seed = lab ? lab->seed : 1337U;
+    const auto seed = probe ? probe->seed : lab ? lab->seed : 1337U;
     UINT width = 1280, height = 720;
     std::uint32_t frame = 0;
     std::uint8_t epoch = 0;
@@ -127,6 +128,13 @@ int run(const Device& gpu, Readback& readback, Lab* lab)
         const auto elapsed = now - start;
         if (lab && elapsed >= lab->duration)
             return lab->finish(elapsed) ? 0 : 1;
+        if (probe) {
+            probe->poll();
+            if (elapsed >= 10'000'000) {
+                probe->finish(elapsed);
+                return 0;
+            }
+        }
         if (cadence.due(now)) {
             if (lab)
                 lab->exercise(source.hwnd, output.hwnd, elapsed);
@@ -138,6 +146,8 @@ int run(const Device& gpu, Readback& readback, Lab* lab)
                 if (rect.right > 0 && rect.bottom > 0) {
                     const bool resized = width != UINT(rect.right) || height != UINT(rect.bottom);
                     if (resized) {
+                        if (probe)
+                            throw std::runtime_error("Encoder probe requires a fixed 1280x720 source");
                         canvas.reset();
                         width = rect.right;
                         height = rect.bottom;
@@ -165,7 +175,7 @@ int run(const Device& gpu, Readback& readback, Lab* lab)
         if (!capture.acquire(width, height))
             continue;
         const auto received = now_us();
-        if (lab || awaitingUntil) {
+        if (lab || probe || awaitingUntil) {
             const auto sample = readback.marker(capture.texture());
             if (sample.transition_blank(received, awaitingUntil)) {
                 if (lab)
@@ -180,6 +190,8 @@ int run(const Device& gpu, Readback& readback, Lab* lab)
                     throw std::runtime_error("Invalid canvas marker during capture transition");
                 if (sample.value->epoch != epoch || sample.value->frame < firstExpected)
                     continue;
+                if (probe)
+                    probe->offer(capture.texture(), sample.value->frame, received);
             }
             awaitingUntil = 0;
         }
@@ -191,7 +203,7 @@ int run(const Device& gpu, Readback& readback, Lab* lab)
         if (lab)
             lab->record(width, height, epoch, capture.timestamp(), received, submitted);
     }
-    return lab ? 2 : 0;
+    return (lab || probe) ? 2 : 0;
 }
 
 unsigned number(std::wstring_view text)
@@ -217,8 +229,10 @@ int wmain(int argc, wchar_t** argv)
         return 0;
     }
     if (argc != 1 && !(argc == 2 && command == L"--diagnose") &&
+        !(argc == 4 && (command == L"--encoder-probe" || command == L"--qp-check")) &&
         !((argc == 5 || argc == 6) && command == L"--capture-test")) {
-        std::puts("Host [--version | --diagnose | --capture-test SECONDS DIRECTORY SEED [RESIZES]]");
+        std::puts("Host [--version | --diagnose | --capture-test SECONDS DIRECTORY SEED [RESIZES] | "
+                  "--encoder-probe DIRECTORY SEED | --qp-check DIRECTORY SEED]");
         return command == L"--help" ? 0 : 2;
     }
     try {
@@ -230,9 +244,20 @@ int wmain(int argc, wchar_t** argv)
             print_diagnostics(gpu, supported);
             return 0;
         }
+        if (command == L"--qp-check") {
+            qp_check(gpu, argv[2], number(argv[3]));
+            return 0;
+        }
         if (!supported)
             throw std::runtime_error("Windows Graphics Capture is unavailable");
         Readback readback(gpu);
+        if (command == L"--encoder-probe") {
+            const auto seed = number(argv[3]);
+            const std::filesystem::path directory(argv[2]);
+            offline_probes(gpu, directory, seed);
+            LiveProbe probe(gpu, directory / "sample", seed);
+            return run(gpu, readback, nullptr, &probe);
+        }
         if (command == L"--capture-test") {
             const auto seconds = number(argv[2]);
             if (seconds < 15 || seconds > 600)

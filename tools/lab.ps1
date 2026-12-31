@@ -1,7 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [ValidateSet('doctor', 'capture')] [string]$Case = 'doctor',
+    [ValidateSet('doctor', 'capture', 'encoder-probe', 'qp-check')] [string]$Case = 'doctor',
     [ValidateRange(15, 600)] [int]$Seconds = 180,
     [ValidateRange(10, 120)] [int]$ResizeCount = 10,
     [uint32]$Seed = 1337
@@ -14,12 +14,12 @@ $preset = 'win-release'
 $build = Join-Path $root "out/build/$preset"
 $hostExe = Join-Path $build 'Host.exe'
 
-function Invoke-LabProcess([string]$File, [string[]]$Arguments, [int]$Timeout = 15) {
+function Invoke-LabProcess([string]$File, [string[]]$Arguments, [int]$Timeout = 15, [string]$WorkingDir = $root) {
     $process = [Diagnostics.Process]::new()
     try {
         $start = $process.StartInfo
         $start.FileName = $File
-        $start.WorkingDirectory = $root
+        $start.WorkingDirectory = $WorkingDir
         $start.UseShellExecute = $false
         $start.CreateNoWindow = $true
         $start.RedirectStandardOutput = $start.RedirectStandardError = $true
@@ -166,6 +166,10 @@ function Test-LabCapture([string]$Directory) {
 }
 
 if (!(Test-Path -LiteralPath $hostExe)) { throw "Build $preset first. Missing $hostExe" }
+if ($Case -in 'encoder-probe','qp-check' -and
+    ($PSBoundParameters.ContainsKey('Seconds') -or $PSBoundParameters.ContainsKey('ResizeCount'))) {
+    throw '-Seconds and -ResizeCount are capture-only options. Video cases have a fixed test sequence.'
+}
 $runId = '{0:yyyyMMdd-HHmmss}-{1}-{2}' -f [datetime]::UtcNow, $Case, [guid]::NewGuid().ToString('N')
 $runDir = (New-Item -ItemType Directory -Path "$root/runs/$runId").FullName
 Write-Host "Run directory: $runDir"
@@ -177,6 +181,8 @@ if (Test-Path -LiteralPath "$build/CMakeCache.txt") {
         if ($line -match '^(CMAKE_\w+):\w+=(.*)$') { $cache[$Matches[1]] = $Matches[2] }
     }
 }
+$dependencies = Get-Content -LiteralPath "$root/deps.lock.json" -Raw | ConvertFrom-Json
+$videoBin = "$root/out/tools/ffmpeg-$($dependencies.ffmpeg.version)-essentials_build/bin"
 $tools = [ordered]@{
     msvc   = Get-LabTool cl $cache['CMAKE_CXX_COMPILER']
     sdk_rc = Get-LabTool rc $cache['CMAKE_RC_COMPILER']
@@ -184,8 +190,10 @@ $tools = [ordered]@{
     ninja  = Get-LabTool ninja $cache['CMAKE_MAKE_PROGRAM'] '--version'
     python = Get-LabTool python -Flag '--version' -Fallback @(
         "$env:LOCALAPPDATA/Programs/Python/Python*/python.exe", "$env:ProgramFiles/Python*/python.exe")
-    ffmpeg = Get-LabTool ffmpeg -Flag '-version' -Fallback @(
+    ffmpeg = Get-LabTool ffmpeg "$videoBin/ffmpeg.exe" -Flag '-version' -Fallback @(
         "$env:SystemDrive/ffmpeg/bin/ffmpeg.exe", "$env:ProgramFiles/ffmpeg/bin/ffmpeg.exe")
+    ffprobe = Get-LabTool ffprobe "$videoBin/ffprobe.exe" -Flag '-version' -Fallback @(
+        "$env:SystemDrive/ffmpeg/bin/ffprobe.exe", "$env:ProgramFiles/ffmpeg/bin/ffprobe.exe")
     nvcc   = Get-LabTool nvcc -Fallback @("$env:ProgramFiles/NVIDIA GPU Computing Toolkit/CUDA/v*/bin/nvcc.exe")
     git    = Get-LabTool git -Flag '--version'
 }
@@ -196,14 +204,16 @@ if ($tools.git -and (Test-Path -LiteralPath "$root/.git")) {
 }
 $gpu = Invoke-LabProcess $hostExe @('--diagnose') | ConvertFrom-Json
 $manifest = [ordered]@{
-    run_id = $runId; case = $Case; seconds = $Seconds; seed = $Seed; resize_count = $ResizeCount
+    run_id = $runId; case = $Case; seed = $Seed
+    seconds = switch ($Case) { 'capture' { $Seconds } 'encoder-probe' { 10 } 'qp-check' { 4 } }
+    resize_count = if ($Case -eq 'capture') { $ResizeCount } else { 0 }
     preset = $preset; build_type = $cache['CMAKE_BUILD_TYPE']; git = $git
     host_sha256 = (Get-FileHash -LiteralPath $hostExe).Hash
     free_bytes = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($root)).AvailableFreeSpace
     os = Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber, OSArchitecture
     graphics_drivers = @(Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion)
     gpu = $gpu; fonts = @(Get-LabFonts); tools = $tools
-    dependencies = Get-Content -LiteralPath "$root/deps.lock.json" -Raw | ConvertFrom-Json
+    dependencies = $dependencies
 }
 $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$runDir/manifest.json" -Encoding utf8
 Write-Host "GPU: $($gpu | ConvertTo-Json -Compress)"
@@ -211,4 +221,9 @@ if ($Case -eq 'capture') {
     if (!$gpu.wgc_supported) { throw 'Windows Graphics Capture unavailable' }
     Invoke-LabProcess $hostExe @('--capture-test', $Seconds, $runDir, $Seed, $ResizeCount) ($Seconds + 30)
     Test-LabCapture $runDir
+} elseif ($Case -in 'encoder-probe','qp-check') {
+    if (!$tools.ffmpeg -or !$tools.ffprobe) { throw 'Run pwsh -File tools/setup-video.ps1 first.' }
+    . "$PSScriptRoot/video-lab.ps1"
+    Invoke-LabProcess $hostExe @("--$Case", $runDir, $Seed) 120
+    if ($Case -eq 'encoder-probe') { Test-EncoderProbe } else { Test-QpExperiment }
 }

@@ -1,6 +1,7 @@
 #include "device.h"
 
 #include <dxgi1_6.h>
+#include <winrt/base.h>
 
 #include <bit>
 #include <cstdint>
@@ -11,6 +12,24 @@
 
 namespace flux {
 using Microsoft::WRL::ComPtr;
+
+MappedRead::MappedRead(const Device& gpu, ID3D11Texture2D* input, ReadArea area)
+    : context_(gpu.context.Get()), texture_(input)
+{
+    D3D11_TEXTURE2D_DESC desc{};
+    input->GetDesc(&desc);
+    winrt::check_hresult(context_->Map(input, 0, D3D11_MAP_READ, 0, &view));
+    // Count logical bytes exposed to the reader, excluding row padding.
+    const auto pixels = std::uint64_t(desc.Width) * desc.Height;
+    auto& reads = *gpu.reads;
+    if (area == ReadArea::Marker) {
+        ++reads.markers;
+        reads.markerBytes += pixels * 4;
+    } else {
+        ++reads.frames;
+        reads.frameBytes += pixels * (area == ReadArea::LumaPlane ? 1 : 4);
+    }
+}
 
 namespace {
 
