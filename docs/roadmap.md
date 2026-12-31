@@ -26,7 +26,7 @@
 
 ## 当前条件与目标
 
-仓库已实现 Host 测试画布、WGC 采集、独立预览、NVENC 硬编码与固定选区画质对照。Viewer 仍为版本入口。构建命令见[项目首页](../README.md)，测量口径与结果见[第 1 周采集](week-01.md)和[第 2 周编码](week-02.md)。
+仓库已实现 Host 自绘画布、WGC 采集、独立预览、NVENC 硬编码、固定选区画质对照和 Viewer 的 D3D11VA 硬解显示。构建命令见[项目首页](../README.md)，测量口径与结果见[第 1 周采集](week-01.md)、[第 2 周编码](week-02.md)和[第 3 周双进程视频](week-03.md)。
 
 首版针对单台 Windows 11 电脑和支持 H.264 硬件编解码的 NVIDIA 显卡。先实现 Win32 测试窗口，设置界面、系统音频和双机功能后置。
 
@@ -56,7 +56,7 @@ FluxStream/
 
 ## 快速验证约定
 
-以下命令在已启用 MSVC x64 的项目根目录 PowerShell 中运行。当前 lab 脚本支持 doctor、capture、encoder-probe 和 qp-check。第 3 周起的场景随相应功能逐步实现。
+以下命令在已启用 MSVC x64 的项目根目录 PowerShell 中运行。当前 lab 脚本支持 doctor、capture、encoder-probe、qp-check 和 local-video。第 4 周起的场景随相应功能逐步实现。
 
 ```powershell
 cmake --preset win-release
@@ -67,9 +67,10 @@ pwsh -File tools/lab.ps1 -Case capture
 pwsh -File tools/setup-video.ps1
 pwsh -File tools/lab.ps1 -Case encoder-probe
 pwsh -File tools/lab.ps1 -Case qp-check
+pwsh -File tools/lab.ps1 -Case local-video
 ```
 
-验证脚本负责启动与关闭测试程序，限制运行时长，将日志和结果保存到 `runs/<run_id>/`。本周只启动 Host 的两个窗口。每周工作结束时保存能运行的版本、环境清单和一次基准。单元测试可以在无桌面环境运行，WGC 与呈现测试需要交互式桌面。
+验证脚本负责启动与关闭测试程序，限制运行时长，将日志和结果保存到 `runs/<run_id>/`。local-video 场景会启动 Host 和 Viewer 两个独立进程。每周工作结束时保存能运行的版本、环境清单和一次基准。单元测试可以在无桌面环境运行，WGC 与呈现测试需要交互式桌面。
 
 ## 阶段 1 · W01 · 可重复的采集源
 
@@ -140,15 +141,17 @@ pwsh -File tools/lab.ps1 -Case qp-check
 
 ### 自动验证
 
-- [ ] `ctest --preset win-release -R "pipe|timestamp|decoder" --no-tests=error` 覆盖截断帧、非法长度、时间戳换算和错误退出。
+- [x] `ctest --preset win-release -R "pipe|timestamp|decoder" --no-tests=error` 覆盖截断帧、非法长度、时间戳换算和错误退出。
 
 ### 自动化场景验收
 
-- [ ] `pwsh -File tools/lab.ps1 -Case local-video` 在 720p30 跑 3 分钟，再做 1080p30 探测。静止画面期间重启 Viewer 三次，检查可恢复、硬解已启用且没有整帧回读。
+- [x] `pwsh -File tools/lab.ps1 -Case local-video` 在 720p30 跑 3 分钟，再做 1080p30 探测。静止画面期间重启 Viewer 三次，检查可恢复、硬解已启用且没有整帧回读。
 
 ### 人工验收
 
 - [ ] 两个独立进程可启动退出。遮挡源窗口后轮流查看原图与解码画面，确认内容一致、没有卡死或颜色漂移。
+
+实机已完成窗口遮挡、静止时手动请求关键帧的自动化检查，并对照同帧参考图和解码预览。完整复测在 720p 下连续运动 180 秒，三次重启均恢复第 5407 帧。结果、配对 CSV 节选和首轮长间隔记录见[第 3 周实测](week-03.md)。
 
 ## 阶段 4 · W04 · WebRTC 回环连接
 

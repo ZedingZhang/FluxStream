@@ -1,7 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [ValidateSet('doctor', 'capture', 'encoder-probe', 'qp-check')] [string]$Case = 'doctor',
+    [ValidateSet('doctor', 'capture', 'encoder-probe', 'qp-check', 'local-video')] [string]$Case = 'doctor',
     [ValidateRange(15, 600)] [int]$Seconds = 180,
     [ValidateRange(10, 120)] [int]$ResizeCount = 10,
     [uint32]$Seed = 1337
@@ -13,6 +13,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $preset = 'win-release'
 $build = Join-Path $root "out/build/$preset"
 $hostExe = Join-Path $build 'Host.exe'
+$viewerExe = Join-Path $build 'Viewer.exe'
 
 function Invoke-LabProcess([string]$File, [string[]]$Arguments, [int]$Timeout = 15, [string]$WorkingDir = $root) {
     $process = [Diagnostics.Process]::new()
@@ -166,6 +167,10 @@ function Test-LabCapture([string]$Directory) {
 }
 
 if (!(Test-Path -LiteralPath $hostExe)) { throw "Build $preset first. Missing $hostExe" }
+if ($Case -eq 'local-video' -and (!(Test-Path -LiteralPath $viewerExe) -or
+    $PSBoundParameters.ContainsKey('ResizeCount'))) {
+    throw 'Local video requires Viewer.exe and fixed dimensions. Omit -ResizeCount.'
+}
 if ($Case -in 'encoder-probe','qp-check' -and
     ($PSBoundParameters.ContainsKey('Seconds') -or $PSBoundParameters.ContainsKey('ResizeCount'))) {
     throw '-Seconds and -ResizeCount are capture-only options. Video cases have a fixed test sequence.'
@@ -205,10 +210,11 @@ if ($tools.git -and (Test-Path -LiteralPath "$root/.git")) {
 $gpu = Invoke-LabProcess $hostExe @('--diagnose') | ConvertFrom-Json
 $manifest = [ordered]@{
     run_id = $runId; case = $Case; seed = $Seed
-    seconds = switch ($Case) { 'capture' { $Seconds } 'encoder-probe' { 10 } 'qp-check' { 4 } }
+    seconds = switch ($Case) { 'capture' { $Seconds } 'encoder-probe' { 10 } 'qp-check' { 4 } 'local-video' { $Seconds } }
     resize_count = if ($Case -eq 'capture') { $ResizeCount } else { 0 }
     preset = $preset; build_type = $cache['CMAKE_BUILD_TYPE']; git = $git
     host_sha256 = (Get-FileHash -LiteralPath $hostExe).Hash
+    viewer_sha256 = if (Test-Path -LiteralPath $viewerExe) { (Get-FileHash -LiteralPath $viewerExe).Hash }
     free_bytes = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($root)).AvailableFreeSpace
     os = Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber, OSArchitecture
     graphics_drivers = @(Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion)
@@ -221,6 +227,10 @@ if ($Case -eq 'capture') {
     if (!$gpu.wgc_supported) { throw 'Windows Graphics Capture unavailable' }
     Invoke-LabProcess $hostExe @('--capture-test', $Seconds, $runDir, $Seed, $ResizeCount) ($Seconds + 30)
     Test-LabCapture $runDir
+} elseif ($Case -eq 'local-video') {
+    if (!$gpu.wgc_supported -or !$gpu.d3d11va_h264_nv12) { throw 'WGC or D3D11 H.264 NV12 unavailable' }
+    . "$PSScriptRoot/local-video.ps1"
+    Invoke-LocalVideo
 } elseif ($Case -in 'encoder-probe','qp-check') {
     if (!$tools.ffmpeg -or !$tools.ffprobe) { throw 'Run pwsh -File tools/setup-video.ps1 first.' }
     . "$PSScriptRoot/video-lab.ps1"

@@ -14,7 +14,8 @@
   },
   "ffmpeg": {
     "version": "9.1",
-    "windows_essentials_sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
+    "windows_essentials_sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+    "windows_shared_sha256": "d010a19b78d5eae62dca8d4c7f195acd56dae8ed6fb85f72821edd9437da2898"
   },
   "webrtc": {
     "revision": "9c32e0df59a8c19b7f8d25255da1b9e911fc29fa",

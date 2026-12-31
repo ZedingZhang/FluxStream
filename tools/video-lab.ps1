@@ -96,18 +96,22 @@ function Test-VideoFile([string]$Name) {
     }
 }
 
-function Test-ColorBar([string]$Name, [switch]$Diagnostic) {
+function Test-ColorBar([string]$Name, [switch]$Diagnostic, [switch]$Scaled) {
     $image = [Windows.Media.Imaging.BitmapFrame]::Create([uri]"$runDir/$Name.png")
     $bitmap = [Windows.Media.Imaging.FormatConvertedBitmap]::new(
         $image, [Windows.Media.PixelFormats]::Bgra32, $null, 0)
-    if ($bitmap.PixelWidth -ne 1280 -or $bitmap.PixelHeight -ne 720) {throw 'Expected a 720p capture'}
-    $line = [byte[]]::new(1280 * 4)
-    $bitmap.CopyPixels([Windows.Int32Rect]::new(0,691,1280,1), $line, 1280*4, 0)
+    $width = $bitmap.PixelWidth
+    if ($width * 9 -ne $bitmap.PixelHeight * 16 -or (!$Scaled -and $width -ne 1280)) {
+        throw 'Unexpected color bar dimensions'
+    }
+    $scale = $width / 1280
+    $line = [byte[]]::new($width * 4)
+    $bitmap.CopyPixels([Windows.Int32Rect]::new(0, [int](691 * $scale), $width, 1), $line, $width * 4, 0)
     $colors = 'FFFFFF','FFFF00','00FFFF','00FF00','FF00FF','FF0000','0000FF','000000',
               '101010','303030','505050','707070','909090','B0B0B0','D0D0D0','EBEBEB'
     $previous = -1
     $measurements = for ($i = 0; $i -lt $colors.Count; $i++) {
-        $pos = (141 + 30 * $i) * 4
+        $pos = [int]((141 + 30 * $i) * $scale) * 4
         $rgb = @($line[$pos + 2], $line[$pos + 1], $line[$pos])
         $errors = for ($c = 0; $c -lt 3; $c++) {
             [Math]::Abs($rgb[$c] - [Convert]::ToInt32($colors[$i].Substring(2 * $c, 2),16))

@@ -27,20 +27,28 @@ if(WIN32)
     if(NOT nv_cached STREQUAL nv_digest)
         message(FATAL_ERROR "Unexpected nvEncodeAPI.h SHA-256 in ${nv_dir}. Check deps.lock.json.")
     endif()
+    add_library(flux_desktop STATIC
+        src/capture/device.cpp
+        src/capture/timing.cpp
+        src/session/pipe.cpp
+        src/video/display.cpp
+        src/video/readback.cpp)
+    target_include_directories(flux_desktop PUBLIC src)
+    target_compile_definitions(flux_desktop PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_link_libraries(flux_desktop PUBLIC d3d11 dxgi dxguid d2d1 dwrite dwmapi windowsapp windowscodecs advapi32)
+    include(cmake/FFmpeg.cmake)
+    target_link_libraries(Viewer PRIVATE flux_decoder)
     target_sources(Host PRIVATE
         apps/host/canvas.cpp
-        apps/host/display.cpp
         apps/host/encode_lab.cpp
+        apps/host/local_video.cpp
         apps/host/qp_lab.cpp
         apps/host/lab.cpp
-        apps/host/readback.cpp
-        src/capture/device.cpp
         src/capture/window_capture.cpp
         src/video/color.cpp
         src/video/nvenc.cpp)
-    target_include_directories(Host PRIVATE src "${nv_dir}")
-    target_compile_definitions(Host PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-    target_link_libraries(Host PRIVATE d3d11 dxgi dxguid d2d1 dwrite dwmapi windowsapp windowscodecs)
+    target_include_directories(Host PRIVATE "${nv_dir}")
+    target_link_libraries(Host PRIVATE flux_desktop)
 endif()
 
 include(CTest)
@@ -66,6 +74,21 @@ if(BUILD_TESTING)
     endforeach()
     add_test(NAME qp_map COMMAND qp_map_tests)
     add_test(NAME resource_lifetime COMMAND resources_tests)
+    if(WIN32)
+        add_executable(pipe_tests tests/pipe.cpp)
+        target_link_libraries(pipe_tests PRIVATE flux_desktop)
+        add_test(NAME pipe COMMAND pipe_tests)
+        add_executable(decoder_tests tests/decoder.cpp)
+        target_link_libraries(decoder_tests PRIVATE flux_decoder)
+        add_test(NAME decoder COMMAND decoder_tests)
+        add_executable(timestamp_tests tests/timestamp.cpp)
+        target_link_libraries(timestamp_tests PRIVATE flux_desktop)
+        add_test(NAME timestamp COMMAND timestamp_tests)
+        add_test(NAME pipe.error_exit COMMAND "${CMAKE_COMMAND}"
+            "-DVIEWER=$<TARGET_FILE:Viewer>" "-DHOST=$<TARGET_FILE:Host>"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/exit_codes.cmake")
+        set_tests_properties(pipe decoder timestamp PROPERTIES TIMEOUT 25)
+    endif()
     find_program(PWSH_EXECUTABLE pwsh)
     if(PWSH_EXECUTABLE)
         add_test(NAME qp_decision COMMAND "${PWSH_EXECUTABLE}" -NoProfile -File

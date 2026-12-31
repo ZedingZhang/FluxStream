@@ -3,25 +3,29 @@
 #include "capture/device.h"
 
 #include <d2d1_1.h>
-#include <dxgi1_2.h>
+#include <dxgi1_3.h>
+#include <winrt/base.h>
 
 namespace flux {
 
 class SwapChain {
 public:
-    SwapChain(const Device& gpu, HWND window);
+    SwapChain(const Device& gpu, HWND window, bool lowLatency = false);
     void resize(UINT width, UINT height);
     IDXGISurface* surface() const { return surface_.Get(); }
     void present();
+    HANDLE ready() const { return ready_.get(); }
 
 private:
     Microsoft::WRL::ComPtr<IDXGISwapChain1> chain_;
     Microsoft::WRL::ComPtr<IDXGISurface> surface_;
+    winrt::handle ready_;
 };
 
 class Preview {
 public:
-    Preview(const Device& gpu, HWND window);
+    Preview(const Device& gpu, HWND window, bool lowLatency = false);
+    HANDLE ready() const { return output_.ready(); }
     void draw(ID3D11Texture2D* frame);
     IDXGISurface* surface() const { return output_.surface(); }
     void present() { output_.present(); }

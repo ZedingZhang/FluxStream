@@ -7,7 +7,7 @@ namespace flux {
 using Microsoft::WRL::ComPtr;
 using winrt::check_hresult;
 
-SwapChain::SwapChain(const Device& gpu, HWND window)
+SwapChain::SwapChain(const Device& gpu, HWND window, bool lowLatency)
 {
     ComPtr<IDXGIDevice> dxgi;
     ComPtr<IDXGIAdapter> adapter;
@@ -22,7 +22,17 @@ SwapChain::SwapChain(const Device& gpu, HWND window)
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+    if (lowLatency)
+        desc.Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
     check_hresult(factory->CreateSwapChainForHwnd(gpu.device.Get(), window, &desc, nullptr, nullptr, &chain_));
+    if (lowLatency) {
+        ComPtr<IDXGISwapChain2> flip;
+        check_hresult(chain_.As(&flip));
+        check_hresult(flip->SetMaximumFrameLatency(1));
+        ready_.attach(flip->GetFrameLatencyWaitableObject());
+        if (!ready_)
+            throw std::runtime_error("DXGI frame latency wait handle unavailable");
+    }
     check_hresult(factory->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER));
     check_hresult(chain_->GetBuffer(0, IID_PPV_ARGS(&surface_)));
 }
@@ -30,7 +40,8 @@ SwapChain::SwapChain(const Device& gpu, HWND window)
 void SwapChain::resize(UINT width, UINT height)
 {
     surface_.Reset();
-    check_hresult(chain_->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0));
+    const UINT flags = ready_ ? DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT : 0;
+    check_hresult(chain_->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, flags));
     check_hresult(chain_->GetBuffer(0, IID_PPV_ARGS(&surface_)));
 }
 
@@ -39,7 +50,7 @@ void SwapChain::present()
     check_hresult(chain_->Present(0, 0));
 }
 
-Preview::Preview(const Device& gpu, HWND window) : window_(window), output_(gpu, window)
+Preview::Preview(const Device& gpu, HWND window, bool lowLatency) : window_(window), output_(gpu, window, lowLatency)
 {
     ComPtr<IDXGIDevice> dxgi;
     ComPtr<ID2D1Device> device;

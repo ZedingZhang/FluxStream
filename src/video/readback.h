@@ -6,8 +6,8 @@
 
 namespace flux {
 
-// The interactive preview reads the strip only until the first valid frame
-// at startup, after resize or on restore. Full snapshots are test-only.
+// The standalone preview checks transitions. The streaming Host also reads
+// the strip to identify captured frames. Full snapshots are test-only.
 class Readback {
 public:
     explicit Readback(const Device& gpu);
