@@ -1,0 +1,11 @@
+trial,connected_ms,first_frame_ms,verified_ms,source_frames,received_frames,rtp_bytes,codec,transport,local_ip,remote_ip,local_type,remote_type,pongs,closed_first
+1,223.923,293.014,374.527,47,47,282651,VP8,udp,127.0.0.1,127.0.0.1,host,host,1,host
+2,240.306,313.029,386.211,46,45,281679,VP8,udp,127.0.0.1,127.0.0.1,host,host,1,viewer
+3,239.456,306.958,391.206,19,18,124190,VP8,udp,127.0.0.1,127.0.0.1,host,host,1,host
+4,251.693,312.341,389.785,19,18,116608,VP8,udp,127.0.0.1,127.0.0.1,host,host,1,viewer
+5,232.924,295.576,375.823,19,18,113358,VP8,udp,127.0.0.1,127.0.0.1,host,host,1,host
+6,246.009,308.984,395.746,19,17,116439,VP8,udp,127.0.0.1,127.0.0.1,host,host,1,viewer
+7,222.166,294.331,368.06,18,17,113358,VP8,udp,127.0.0.1,127.0.0.1,host,host,1,host
+8,224.48,292.16,369.084,19,18,116585,VP8,udp,127.0.0.1,127.0.0.1,host,host,1,viewer
+9,212.914,279.304,361.919,18,17,110374,VP8,udp,127.0.0.1,127.0.0.1,host,host,1,host
+10,281.367,343.448,429.856,19,18,114848,VP8,udp,127.0.0.1,127.0.0.1,host,host,1,viewer

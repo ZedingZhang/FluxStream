@@ -1,0 +1,468 @@
+#include "flux_rtc.h"
+
+#include "api/audio/create_audio_device_module.h"
+#include "api/audio_codecs/builtin_audio_decoder_factory.h"
+#include "api/audio_codecs/builtin_audio_encoder_factory.h"
+#include "api/create_modular_peer_connection_factory.h"
+#include "api/enable_media.h"
+#include "api/environment/environment_factory.h"
+#include "api/make_ref_counted.h"
+#include "api/stats/rtcstats_objects.h"
+#include "api/video/i420_buffer.h"
+#include "api/video/video_broadcaster.h"
+#include "api/video_codecs/video_decoder_factory_template.h"
+#include "api/video_codecs/video_decoder_factory_template_libvpx_vp8_adapter.h"
+#include "api/video_codecs/video_encoder_factory_template.h"
+#include "api/video_codecs/video_encoder_factory_template_libvpx_vp8_adapter.h"
+#include "pc/video_track_source.h"
+#include "rtc_base/logging.h"
+#include "rtc_base/network.h"
+#include "rtc_base/ssl_adapter.h"
+#include "rtc_base/win32_socket_init.h"
+#include "libyuv/convert.h"
+#include "libyuv/convert_argb.h"
+
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <utility>
+
+namespace {
+using namespace webrtc;
+using Pc = PeerConnectionInterface;
+constexpr int width = 1280, height = 720;
+
+class Loopback final : public NetworkManager {
+public:
+    Loopback() : network_("loopback", "loopback", GetLoopbackIP(AF_INET), 32, ADAPTER_TYPE_LOOPBACK)
+    {
+        network_.AddIP(GetLoopbackIP(AF_INET));
+        network_.set_default_local_address_provider(this);
+    }
+    void StartUpdating() override { NotifyNetworksChanged(); }
+    void StopUpdating() override {}
+    std::vector<const Network*> GetNetworks() const override { return {&network_}; }
+    std::vector<const Network*> GetAnyAddressNetworks() override { return {}; }
+    bool GetDefaultLocalAddress(int family, IPAddress* ip) const override
+    {
+        if (family != AF_INET)
+            return false;
+        *ip = GetLoopbackIP(AF_INET);
+        return true;
+    }
+
+private:
+    Network network_;
+};
+
+class CanvasSource : public VideoTrackSource {
+public:
+    CanvasSource() : VideoTrackSource(false) { SetState(kLive); }
+    bool is_screencast() const override { return true; }
+    VideoBroadcaster* source() override { return &frames_; }
+
+private:
+    VideoBroadcaster frames_;
+};
+
+struct Event {
+    int kind;
+    std::string text, mid;
+    int line = 0;
+};
+
+// SDP and stats callbacks are delivered on the signaling thread. Pending
+// callbacks can outlive Close(), so only retain this mailbox, never a peer.
+struct Mailbox {
+    std::deque<Event> events;
+    FrStatus status{};
+    bool local_set = false, stats_pending = false;
+
+    void fail(const char* code)
+    {
+        if (!status.error[0])
+            std::snprintf(status.error, sizeof(status.error), "%s", code);
+    }
+    void emit(Event event)
+    {
+        if (events.size() >= 64 || event.text.size() > 65536 || event.mid.size() > 32)
+            return fail("signaling_limit");
+        events.push_back(std::move(event));
+    }
+};
+
+struct Local : SetLocalDescriptionObserverInterface {
+    explicit Local(std::shared_ptr<Mailbox> m) : box(std::move(m)) {}
+    void OnSetLocalDescriptionComplete(RTCError result) override
+    {
+        if (result.ok())
+            box->local_set = true;
+        else
+            box->fail("set_local_description");
+    }
+    std::shared_ptr<Mailbox> box;
+};
+
+struct Remote : SetRemoteDescriptionObserverInterface {
+    explicit Remote(std::shared_ptr<Mailbox> m) : box(std::move(m)) {}
+    void OnSetRemoteDescriptionComplete(RTCError result) override
+    {
+        if (result.ok())
+            box->emit({FR_REMOTE_READY, {}, {}});
+        else
+            box->fail("set_remote_description");
+    }
+    std::shared_ptr<Mailbox> box;
+};
+
+bool allowed(const RTCIceCandidateStats* c)
+{
+    return c && c->candidate_type == "host" && c->protocol == "udp" &&
+           c->address == "127.0.0.1" && c->port && *c->port > 0 && *c->port <= 65535;
+}
+
+struct Stats : RTCStatsCollectorCallback {
+    Stats(std::shared_ptr<Mailbox> m, bool sending) : box(std::move(m)), host(sending) {}
+
+    // Follow the video RTP stream to its transport and the *selected* pair.
+    // Other succeeded pairs or a working DataChannel alone prove nothing.
+    void check(const RTCStatsReport& report, const RTCRtpStreamStats& rtp,
+               uint32_t frames, uint64_t bytes)
+    {
+        if (!frames || !bytes || !rtp.codec_id || !rtp.transport_id)
+            return;
+        const auto codec = report.GetAs<RTCCodecStats>(*rtp.codec_id);
+        const auto transport = report.GetAs<RTCTransportStats>(*rtp.transport_id);
+        if (!codec || codec->mime_type != "video/VP8")
+            return box->fail("unexpected_video_codec");
+        if (!transport || !transport->selected_candidate_pair_id)
+            return;
+        const auto pair = report.GetAs<RTCIceCandidatePairStats>(*transport->selected_candidate_pair_id);
+        if (!pair || !pair->local_candidate_id || !pair->remote_candidate_id || pair->state != "succeeded")
+            return;
+        const auto local = report.GetAs<RTCLocalIceCandidateStats>(*pair->local_candidate_id);
+        const auto remote = report.GetAs<RTCRemoteIceCandidateStats>(*pair->remote_candidate_id);
+        if (!allowed(local) || !allowed(remote))
+            return box->fail("non_loopback_pair");
+        auto& s = box->status;
+        s.local_port = *local->port;
+        s.remote_port = *remote->port;
+        s.dtls = transport->dtls_state == "connected" && transport->srtp_cipher.has_value();
+        s.vp8 = 1;
+        s.frames = frames;
+        s.bytes = bytes;
+    }
+
+    void OnStatsDelivered(const scoped_refptr<const RTCStatsReport>& report) override
+    {
+        box->stats_pending = false;
+        if (host) {
+            for (auto stream : report->GetStatsOfType<RTCOutboundRtpStreamStats>())
+                if (stream->kind == "video")
+                    check(*report, *stream, stream->frames_encoded.value_or(0), stream->bytes_sent.value_or(0));
+        } else {
+            for (auto stream : report->GetStatsOfType<RTCInboundRtpStreamStats>())
+                if (stream->kind == "video")
+                    check(*report, *stream, stream->frames_decoded.value_or(0), stream->bytes_received.value_or(0));
+        }
+    }
+
+    std::shared_ptr<Mailbox> box;
+    bool host;
+};
+} // namespace
+
+// One peer per process. Only the video producer calls push, and joins before Close.
+// Only the latest decoder frame crosses from the video sink to the app.
+struct FrPeer final : webrtc::PeerConnectionObserver, webrtc::DataChannelObserver,
+                      webrtc::VideoSinkInterface<webrtc::VideoFrame> {
+    explicit FrPeer(bool sender) : host(sender) {}
+
+    bool start()
+    {
+        LoggingConfig logs;
+        logs.set_log_to_stderr(false);
+        logs.set_debug_severity(LS_NONE);
+        logs.set_min_severity(LS_NONE);
+        InitializeLogging(std::move(logs));
+        if (winsock.error() || !InitializeSSL())
+            return false;
+        ssl = true;
+        network = Thread::CreateWithSocketServer();
+        signaling = Thread::Create();
+        if (!network || !signaling || !network->Start() || !signaling->Start())
+            return false;
+        running = true;
+        return signaling->BlockingCall([this] { return open(); });
+    }
+
+    bool open()
+    {
+        PeerConnectionFactoryDependencies deps;
+        deps.network_thread = network.get();
+        deps.signaling_thread = signaling.get();
+        deps.network_manager = std::make_unique<Loopback>();
+        deps.env = CreateEnvironment();
+        // The media engine requires audio factories. No microphone, playout
+        // or audio transceiver is created in the video-only demonstration.
+        deps.adm = CreateAudioDeviceModule(*deps.env, AudioDeviceModule::kDummyAudio);
+        if (!deps.adm)
+            return false;
+        deps.audio_encoder_factory = CreateBuiltinAudioEncoderFactory();
+        deps.audio_decoder_factory = CreateBuiltinAudioDecoderFactory();
+        deps.video_encoder_factory =
+            std::make_unique<VideoEncoderFactoryTemplate<LibvpxVp8EncoderTemplateAdapter>>();
+        deps.video_decoder_factory =
+            std::make_unique<VideoDecoderFactoryTemplate<LibvpxVp8DecoderTemplateAdapter>>();
+        EnableMedia(deps);
+        factory = CreateModularPeerConnectionFactory(std::move(deps));
+        if (!factory)
+            return false;
+        PeerConnectionFactoryInterface::Options options;
+        options.network_ignore_mask = 0;
+        options.disable_network_monitor = true;
+        factory->SetOptions(options);
+        Pc::RTCConfiguration config;
+        config.bundle_policy = Pc::kBundlePolicyMaxBundle;
+        config.tcp_candidate_policy = Pc::kTcpCandidatePolicyDisabled;
+        config.set_port_allocator_flags(PORTALLOCATOR_DISABLE_STUN | PORTALLOCATOR_DISABLE_RELAY |
+                                        PORTALLOCATOR_DISABLE_TCP);
+        auto result = factory->CreatePeerConnectionOrError(config, PeerConnectionDependencies(this));
+        if (!result.ok())
+            return false;
+        pc = result.MoveValue();
+        if (!host)
+            return true;
+        source = make_ref_counted<CanvasSource>();
+        auto track = factory->CreateVideoTrack(source, "canvas");
+        if (!track || !pc->AddTrack(track, {"flux"}).ok())
+            return false;
+        BitrateSettings budget;
+        budget.start_bitrate_bps = 4'000'000;
+        budget.max_bitrate_bps = 6'000'000;
+        if (!pc->SetBitrate(budget).ok())
+            return false;
+        auto channel = pc->CreateDataChannelOrError("control", nullptr);
+        if (!channel.ok())
+            return false;
+        attach(channel.MoveValue());
+        pc->SetLocalDescription(make_ref_counted<Local>(box));
+        return true;
+    }
+
+    ~FrPeer() override
+    {
+        if (running) {
+            signaling->BlockingCall([this] {
+                if (data)
+                    data->UnregisterObserver();
+                if (track)
+                    track->RemoveSink(this);
+                if (pc)
+                    pc->Close();
+                data = nullptr;
+                track = nullptr;
+                source = nullptr;
+                pc = nullptr;
+                factory = nullptr;
+            });
+            signaling->Stop();
+            network->Stop();
+        }
+        if (ssl)
+            CleanupSSL();
+    }
+
+    void OnSignalingChange(Pc::SignalingState) override {}
+    void OnIceGatheringChange(Pc::IceGatheringState state) override
+    {
+        if (state == Pc::kIceGatheringComplete && !gathered)
+            box->fail("loopback_gathering_empty");
+    }
+    void OnConnectionChange(Pc::PeerConnectionState state) override
+    {
+        using State = Pc::PeerConnectionState;
+        auto& value = box->status.connection;
+        switch (state) {
+        case State::kConnected: value = FR_CONNECTED; break;
+        case State::kDisconnected:
+        case State::kClosed: value = FR_DISCONNECTED; break;
+        case State::kFailed: value = FR_FAILED; break;
+        default: value = FR_CONNECTING;
+        }
+    }
+    void OnIceCandidate(const IceCandidate* c) override
+    {
+        gathered = true;
+        box->emit({FR_ICE, c->ToString(), c->sdp_mid(), c->sdp_mline_index()});
+    }
+    void OnTrack(scoped_refptr<RtpTransceiverInterface> transceiver) override
+    {
+        auto media = transceiver->receiver()->track();
+        if (host || track || !media || media->kind() != MediaStreamTrackInterface::kVideoKind)
+            return box->fail("unexpected_track");
+        track = static_cast<VideoTrackInterface*>(media.get());
+        track->AddOrUpdateSink(this, VideoSinkWants{});
+    }
+    void OnFrame(const VideoFrame& frame) override
+    {
+        std::lock_guard lock(video_lock);
+        latest = frame.video_frame_buffer();
+        ++received;
+    }
+
+    void attach(scoped_refptr<DataChannelInterface> channel)
+    {
+        data = std::move(channel);
+        data->RegisterObserver(this);
+    }
+    void OnDataChannel(scoped_refptr<DataChannelInterface> channel) override
+    {
+        if (host || data || channel->label() != "control")
+            return box->fail("unexpected_channel");
+        attach(std::move(channel));
+    }
+    void OnStateChange() override {}
+    void OnMessage(const DataBuffer& buffer) override
+    {
+        // Do not re-enter WebRTC from DataChannel callbacks.
+        if (buffer.binary || buffer.data.size() != 4 ||
+            std::memcmp(buffer.data.data(), host ? "ping" : "pong", 4) || received_control ||
+            (!host && !sent_control))
+            return box->fail("unexpected_control");
+        received_control = true;
+    }
+    void control()
+    {
+        if (!data)
+            return;
+        auto& s = box->status;
+        s.channel = data->state() == DataChannelInterface::kOpen;
+        if (!s.channel) {
+            if (sent_control)
+                s.connection = FR_DISCONNECTED;
+            return;
+        }
+        if (!sent_control && (!host || received_control)) {
+            sent_control = data->Send(DataBuffer(host ? "pong" : "ping"));
+            if (!sent_control)
+                return box->fail("control_send");
+        }
+        s.messages_sent = data->messages_sent();
+        s.messages_received = data->messages_received();
+        s.control = sent_control && received_control && s.messages_sent == 1 && s.messages_received == 1;
+    }
+
+    void input(const FrSignal& event)
+    {
+        if (event.kind == FR_ICE) {
+            auto candidate = IceCandidate::Create(event.mid, event.line, event.text);
+            if (!candidate || !pc->AddIceCandidate(candidate.get()))
+                box->fail("add_candidate");
+            return;
+        }
+        if (event.kind != (host ? FR_ANSWER : FR_OFFER))
+            return box->fail("description_type");
+        auto description = CreateSessionDescription(host ? SdpType::kAnswer : SdpType::kOffer, event.text);
+        if (!description)
+            return box->fail("parse_description");
+        pc->SetRemoteDescription(std::move(description), make_ref_counted<Remote>(box));
+    }
+
+    void poll(FrSignal& out, FrStatus& status, bool stats)
+    {
+        control();
+        if (stats && !box->stats_pending && box->status.connection == FR_CONNECTED) {
+            box->stats_pending = true;
+            pc->GetStats(make_ref_counted<Stats>(box, host).get());
+        }
+        if (box->local_set) {
+            box->local_set = false;
+            box->emit({host ? FR_OFFER : FR_ANSWER, pc->local_description()->ToString(), {}});
+        }
+        out.kind = FR_NONE;
+        if (!box->events.empty()) {
+            auto event = std::move(box->events.front());
+            box->events.pop_front();
+            out.kind = event.kind;
+            out.line = event.line;
+            std::memcpy(out.text, event.text.c_str(), event.text.size() + 1);
+            std::memcpy(out.mid, event.mid.c_str(), event.mid.size() + 1);
+            if (!host && out.kind == FR_REMOTE_READY)
+                pc->SetLocalDescription(make_ref_counted<Local>(box));
+        }
+        status = box->status;
+    }
+
+    int push(const uint8_t* bgra, int64_t timestamp)
+    {
+        if (!source)
+            return 0;
+        auto yuv = I420Buffer::Create(width, height);
+        if (libyuv::ARGBToI420(bgra, 4 * width, yuv->MutableDataY(), yuv->StrideY(),
+                               yuv->MutableDataU(), yuv->StrideU(), yuv->MutableDataV(),
+                               yuv->StrideV(), width, height))
+            return 0;
+        source->source()->OnFrame(VideoFrame::Builder().set_video_frame_buffer(yuv)
+                                      .set_timestamp_us(timestamp).build());
+        return 1;
+    }
+
+    int pull(uint8_t* bgra, uint32_t* count)
+    {
+        scoped_refptr<VideoFrameBuffer> frame;
+        {
+            std::lock_guard lock(video_lock);
+            frame = std::move(latest);
+            *count = received;
+        }
+        if (!frame)
+            return 0;
+        if (frame->width() != width || frame->height() != height)
+            return -1;
+        auto yuv = frame->ToI420();
+        if (!yuv || libyuv::I420ToARGB(yuv->DataY(), yuv->StrideY(), yuv->DataU(), yuv->StrideU(),
+                                       yuv->DataV(), yuv->StrideV(), bgra, 4 * width, width, height))
+            return -1;
+        return 1;
+    }
+
+    const bool host;
+    WinsockInitializer winsock;
+    bool gathered = false;
+    bool running = false, ssl = false, sent_control = false, received_control = false;
+    std::unique_ptr<Thread> network, signaling;
+    std::shared_ptr<Mailbox> box = std::make_shared<Mailbox>();
+    scoped_refptr<PeerConnectionFactoryInterface> factory;
+    scoped_refptr<Pc> pc;
+    scoped_refptr<DataChannelInterface> data;
+    scoped_refptr<CanvasSource> source;
+    scoped_refptr<VideoTrackInterface> track;
+    std::mutex video_lock;
+    scoped_refptr<VideoFrameBuffer> latest;
+    uint32_t received = 0;
+};
+
+extern "C" __declspec(dllexport) const FrApi* flux_rtc_v1()
+{
+    static const FrApi api{
+        [](int host) -> FrPeer* {
+            auto peer = std::make_unique<FrPeer>(host != 0);
+            return peer->start() ? peer.release() : nullptr;
+        },
+        [](FrPeer* peer) { delete peer; },
+        [](FrPeer* peer, const FrSignal* in) {
+            peer->signaling->BlockingCall([&] { peer->input(*in); });
+        },
+        [](FrPeer* peer, FrSignal* out, FrStatus* status, int stats) {
+            peer->signaling->BlockingCall([&] { peer->poll(*out, *status, stats != 0); });
+        },
+        [](FrPeer* peer, const uint8_t* pixels, int64_t timestamp) { return peer->push(pixels, timestamp); },
+        [](FrPeer* peer, uint8_t* pixels, uint32_t* count) { return peer->pull(pixels, count); }
+    };
+    return &api;
+}

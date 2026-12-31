@@ -1,0 +1,370 @@
+#include "rtc_panel.h"
+
+#include <d2d1.h>
+#include <dwmapi.h>
+#include <dwrite.h>
+#include <wincodec.h>
+#include <winrt/base.h>
+#include <wrl/client.h>
+
+#include <algorithm>
+#include <exception>
+#include <format>
+#include <string_view>
+#include <vector>
+
+namespace flux {
+namespace {
+using Microsoft::WRL::ComPtr;
+using winrt::check_bool;
+using winrt::check_hresult;
+using D2D1::ColorF;
+using D2D1::Point2F;
+using D2D1::RectF;
+using Text = std::wstring_view;
+using Color = std::uint32_t;
+
+constexpr Color bar = 0x101B29, field = 0x0C1521, line = 0x273A4B;
+constexpr Color ink = 0xE4EFF8, muted = 0x94AFC2, mint = 0x5DE1C5;
+constexpr Color blue = 0x82CBFF, amber = 0xFFBC72, red = 0xFF897D;
+constexpr int header = 60, footer = 80;
+constexpr UINT width = 1280, height = 720;
+enum Font { title, label, value, number, detail, fontCount };
+
+struct PhaseLabel {
+    Text name;
+    Color color;
+    Text message;
+};
+
+PhaseLabel describe(RtcPhase phase, bool host)
+{
+    switch (phase) {
+    case RtcPhase::waiting: return {L"等待连接", muted, host ? L"等待 Viewer 加入" : L"正在查找 Host"};
+    case RtcPhase::connecting: return {L"正在协商", blue, L"正在建立 WebRTC 连接"};
+    case RtcPhase::live: return {L"已连接 · 只读", mint, {}};
+    case RtcPhase::disconnected: return {L"已断开", amber, L"会话已断开"};
+    default: return {L"连接失败", red, L"无法建立 WebRTC 连接"};
+    }
+}
+} // namespace
+
+struct RtcPanel::Impl {
+    bool host;
+    HWND window = nullptr;
+    D2D1_SIZE_U bounds{};
+    bool closed = false;
+    std::exception_ptr paintError;
+    RtcStatus status;
+    std::vector<std::uint8_t> pixels;
+    ComPtr<ID2D1Factory> factory;
+    ComPtr<IDWriteTextFormat> fonts[fontCount];
+    ComPtr<ID2D1HwndRenderTarget> screen;
+    ComPtr<ID2D1Bitmap> video;
+
+    explicit Impl(bool sender) : host(sender)
+    {
+        check_hresult(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory.GetAddressOf()));
+        ComPtr<IDWriteFactory> writer;
+        check_hresult(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                          reinterpret_cast<IUnknown**>(writer.GetAddressOf())));
+        constexpr float sizes[]{22, 13, 15, 18, 15};
+        for (int i = 0; i < fontCount; ++i) {
+            check_hresult(writer->CreateTextFormat(i == number ? L"Consolas" : L"Microsoft YaHei UI",
+                nullptr, i == title ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, sizes[i], L"zh-CN", &fonts[i]));
+            if (i != detail) {
+                check_hresult(fonts[i]->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER));
+                check_hresult(fonts[i]->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP));
+            }
+        }
+
+        WNDCLASSW wc{};
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpfnWndProc = procedure;
+        wc.style = CS_HREDRAW | CS_VREDRAW;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.lpszClassName = L"FluxStreamRtc";
+        if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+            winrt::throw_last_error();
+        RECT work{};
+        check_bool(SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0));
+        const UINT dpi = GetDpiForSystem();
+        const auto dip = [dpi](int n) { return MulDiv(n, dpi, 96); };
+        const int half = (work.right - work.left) / 2;
+        const int fit = (work.bottom - work.top - dip(header + footer + 84)) * 16 / 9;
+        const int span = std::max(dip(640), std::min({dip(960), half - dip(36), fit}));
+        RECT box{0, 0, span, span * 9 / 16 + dip(header + footer)};
+        check_bool(AdjustWindowRectExForDpi(&box, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi));
+        const LONG w = box.right - box.left;
+        const LONG h = std::min(box.bottom - box.top, work.bottom - work.top);
+        const LONG x = host ? work.left + dip(12) : std::max(work.left, work.right - w - dip(12));
+        const LONG y = std::max(work.top, (work.top + work.bottom - h) / 2);
+        window = CreateWindowExW(0, wc.lpszClassName, host ? L"FluxStream | Host" : L"FluxStream | Viewer",
+                                 WS_OVERLAPPEDWINDOW, x, y, w, h, nullptr, nullptr, wc.hInstance, this);
+        if (!window)
+            winrt::throw_last_error();
+        const BOOL dark = TRUE;
+        DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+        set_title();
+        ShowWindow(window, SW_SHOWNOACTIVATE);
+    }
+
+    ~Impl() { DestroyWindow(window); }
+
+    void set_title() const
+    {
+        const auto text = std::format(L"FluxStream | {} · {}", host ? L"Host" : L"Viewer",
+                                      describe(status.phase, host).name);
+        check_bool(SetWindowTextW(window, text.c_str()));
+    }
+
+    static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM key, LPARAM data)
+    {
+        if (msg == WM_NCCREATE) {
+            auto* create = reinterpret_cast<CREATESTRUCTW*>(data);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
+        }
+        auto* self = reinterpret_cast<Impl*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (!self)
+            return DefWindowProcW(hwnd, msg, key, data);
+        switch (msg) {
+        case WM_GETMINMAXINFO: {
+            auto& size = reinterpret_cast<MINMAXINFO*>(data)->ptMinTrackSize;
+            const UINT dpi = GetDpiForWindow(hwnd);
+            size = {MulDiv(640, dpi, 96), MulDiv(400, dpi, 96)};
+            return 0;
+        }
+        case WM_SIZE:
+            // A minimized window has no drawable client rect. Keep the last size for lab snapshots.
+            if (key != SIZE_MINIMIZED && LOWORD(data) && HIWORD(data))
+                self->bounds = D2D1::SizeU(LOWORD(data), HIWORD(data));
+            return 0;
+        case WM_DPICHANGED: {
+            const auto& b = *reinterpret_cast<RECT*>(data);
+            SetWindowPos(hwnd, nullptr, b.left, b.top, b.right - b.left, b.bottom - b.top,
+                         SWP_NOACTIVATE | SWP_NOZORDER);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        case WM_KEYDOWN:
+            if (key != VK_ESCAPE)
+                break;
+            [[fallthrough]];
+        case WM_CLOSE:
+            self->closed = true;
+            return 0;
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PAINT: {
+            PAINTSTRUCT ps{};
+            BeginPaint(hwnd, &ps);
+            try {
+                if (!IsIconic(hwnd))
+                    self->paint();
+            } catch (...) {
+                self->paintError = std::current_exception();
+            }
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        }
+        return DefWindowProcW(hwnd, msg, key, data);
+    }
+
+    void paint()
+    {
+        if (!bounds.width || !bounds.height)
+            return;
+        if (!screen) {
+            const auto props = D2D1::HwndRenderTargetProperties(window, bounds, D2D1_PRESENT_OPTIONS_IMMEDIATELY);
+            check_hresult(factory->CreateHwndRenderTarget(D2D1::RenderTargetProperties(), props, &screen));
+        } else if (screen->GetPixelSize() != bounds) {
+            check_hresult(screen->Resize(bounds));
+        }
+        const auto result = draw(*screen.Get(), video);
+        if (result == D2DERR_RECREATE_TARGET) {
+            video.Reset();
+            screen.Reset();
+            InvalidateRect(window, nullptr, FALSE);
+        } else {
+            check_hresult(result);
+        }
+    }
+
+    HRESULT draw(ID2D1RenderTarget& target, ComPtr<ID2D1Bitmap>& bitmap)
+    {
+        const float dpi = static_cast<float>(GetDpiForWindow(window));
+        target.SetDpi(dpi, dpi);
+        target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        const auto [w, h] = target.GetSize();
+        const float bottom = h - footer;
+        auto phase = status.phase;
+        // Neither a local source image nor a successful signaling exchange proves media transport.
+        if (phase == RtcPhase::live &&
+            (!status.pair || !status.channel || !status.control || !status.frames || pixels.empty()))
+            phase = RtcPhase::connecting;
+        const auto state = describe(phase, host);
+        const bool active = phase == RtcPhase::connecting || phase == RtcPhase::live;
+        const bool pair = active && status.pair;
+        const bool open = active && status.channel;
+        if (phase == RtcPhase::live) {
+            if (!bitmap) {
+                const auto props = D2D1::BitmapProperties(
+                    D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
+                check_hresult(target.CreateBitmap(D2D1::SizeU(width, height), props, &bitmap));
+            }
+            check_hresult(bitmap->CopyFromMemory(nullptr, pixels.data(), width * 4));
+        }
+        ComPtr<ID2D1SolidColorBrush> brush;
+        check_hresult(target.CreateSolidColorBrush(ColorF(ink), &brush));
+        const auto paint = [&](Color color) {
+            brush->SetColor(ColorF(color));
+            return brush.Get();
+        };
+        const auto text = [&](float x, float end, float y, Text s, Font font, Color color,
+                              DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING) {
+            fonts[font]->SetTextAlignment(align);
+            const auto area = font == detail ? RectF(x, y, end, bottom - 8) : RectF(x, y - 17, end, y + 17);
+            target.DrawText(s.data(), static_cast<UINT32>(s.size()), fonts[font].Get(),
+                            area, paint(color), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        };
+        const auto box = [&](float x, float y, float right, float end, Color color) {
+            target.FillRectangle(RectF(x, y, right, end), paint(color));
+        };
+        const auto dot = [&](float x, float y, float r, Color color) {
+            target.FillEllipse(D2D1::Ellipse(Point2F(x, y), r, r), paint(color));
+        };
+
+        target.BeginDraw();
+        target.Clear(ColorF(field));
+        if (phase == RtcPhase::live) {
+            const float scale = std::min(w / width, (bottom - header) / height);
+            const float x = (w - scale * width) / 2, y = (bottom + header - scale * height) / 2;
+            target.DrawBitmap(bitmap.Get(), RectF(x, y, w - x, bottom + header - y));
+        } else {
+            const float cx = w / 2, cy = (header + bottom) / 2;
+            for (float x : {cx - 48, cx + 48}) {
+                target.DrawRoundedRectangle(D2D1::RoundedRect(RectF(x - 19, cy - 53, x + 19, cy - 29), 3, 3),
+                                            paint(line), 2);
+                box(x - 1, cy - 28, x + 1, cy - 23, line);
+                box(x - 9, cy - 24, x + 9, cy - 22, line);
+                if ((x < cx) == host)
+                    box(x - 12, cy - 46, x + 12, cy - 36, state.color);
+            }
+            for (float x : {cx - 13, cx, cx + 13})
+                dot(x, cy - 41, 2.5f, state.color);
+            text(16, w - 16, cy + 9, state.message, title, ink, DWRITE_TEXT_ALIGNMENT_CENTER);
+            Text note = status.reason;
+            if (phase == RtcPhase::waiting)
+                note = L"请在本机启动另一端，使用相同的会话名。";
+            else if (active)
+                note = !pair ? L"正在验证 ICE 候选对" : !open ? L"正在打开控制通道" :
+                       !status.control ? L"等待控制应答" : L"等待视频首帧";
+            else if (note.empty())
+                note = L"按 Esc 关闭窗口";
+            text(28, w - 28, cy + 36, note, detail, muted, DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+
+        box(0, 0, w, header, bar);
+        for (int i = 0; i < 4; ++i) {
+            const float x = 22 + i * 7.f, y = i % 2 ? 28.f : 32.f;
+            const float r = i == 1 || i == 2 ? 11.f : 6.f;
+            box(x, y - r, x + 4, y + r, mint);
+        }
+        text(61, 148, 30, host ? L"Host" : L"Viewer", title, ink);
+        box(158, 19, 159, 41, line);
+        text(179, w - 150, 30, host ? L"WebRTC    /    VP8 软件编码    /    720p30" :
+                                      L"WebRTC    /    VP8 软件解码    /    720p30", value, muted);
+        dot(w - (phase == RtcPhase::live ? 122 : phase == RtcPhase::disconnected ? 82 : 97), 30, 4, state.color);
+        text(w - 136, w - 22, 30, state.name, value, state.color, DWRITE_TEXT_ALIGNMENT_TRAILING);
+
+        box(0, bottom, w, h, bar);
+        box(0, bottom, w, bottom + 1, line);
+        const float a = w * .30f, b = w * .60f, c = w * .80f;
+        for (float x : {a, b, c})
+            box(x, bottom + 19, x + 1, h - 19, line);
+        text(21, a - 6, h - 54, pair ? L"ICE 候选对 · host ↔ host" : L"ICE 候选对", label, muted);
+        text(21, a - 6, h - 28, pair ? L"UDP  127.0.0.1" : active ? L"验证中" : L"—",
+             pair ? number : value, pair ? mint : muted);
+        text(a + 20, b - 6, h - 54, L"DataChannel · control", label, muted);
+        Text response = active ? L"建立中" : L"未连接";
+        if (open)
+            response = host ? L"已打开 · 等待 ping" : L"已打开 · 等待 pong";
+        if (open && status.control)
+            response = host ? L"已打开 · 已发 pong" : L"已打开 · 已收 pong";
+        text(a + 20, b - 6, h - 28, response, value, open && status.control ? mint : muted);
+        text(b + 20, c - 6, h - 54, host ? L"提交帧数" : L"接收帧数", label, muted);
+        text(b + 20, c - 6, h - 28, std::to_wstring(status.frames), number, ink);
+        text(c + 20, w - 6, h - 54, host ? L"首次提交" : L"首帧到达", label, muted);
+        text(c + 20, w - 6, h - 28, status.frames ? std::format(L"{} ms", status.first_ms) : L"—", number, ink);
+        return target.EndDraw();
+    }
+};
+
+RtcPanel::RtcPanel(bool host) : impl_(std::make_unique<Impl>(host)) {}
+RtcPanel::~RtcPanel() = default;
+
+bool RtcPanel::pump()
+{
+    MSG msg{};
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        if (msg.message == WM_QUIT)
+            return false;
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    if (impl_->paintError)
+        std::rethrow_exception(impl_->paintError);
+    return !impl_->closed;
+}
+
+void RtcPanel::image(const std::uint8_t* bgra)
+{
+    if (impl_->status.phase == RtcPhase::disconnected || impl_->status.phase == RtcPhase::failed)
+        return;
+    impl_->pixels.assign(bgra, bgra + width * height * 4);
+    InvalidateRect(impl_->window, nullptr, FALSE);
+}
+
+void RtcPanel::update(const RtcStatus& status)
+{
+    if (impl_->status == status)
+        return;
+    const bool changed = impl_->status.phase != status.phase;
+    impl_->status = status;
+    if (changed)
+        impl_->set_title();
+    if (status.phase == RtcPhase::waiting || status.phase == RtcPhase::disconnected || status.phase == RtcPhase::failed)
+        impl_->pixels.clear();
+    InvalidateRect(impl_->window, nullptr, FALSE);
+}
+
+void RtcPanel::snapshot(const std::filesystem::path& file)
+{
+    // Render the same client area offscreen, including when another window covers it.
+    const auto bounds = impl_->bounds;
+    ComPtr<IWICImagingFactory> wic;
+    ComPtr<IWICBitmap> surface;
+    ComPtr<ID2D1RenderTarget> target;
+    ComPtr<ID2D1Bitmap> video;
+    check_hresult(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)));
+    check_hresult(wic->CreateBitmap(bounds.width, bounds.height, GUID_WICPixelFormat32bppPBGRA,
+                                    WICBitmapCacheOnLoad, &surface));
+    check_hresult(impl_->factory->CreateWicBitmapRenderTarget(surface.Get(), D2D1::RenderTargetProperties(), &target));
+    check_hresult(impl_->draw(*target.Get(), video));
+    ComPtr<IWICStream> stream;
+    ComPtr<IWICBitmapEncoder> encoder;
+    ComPtr<IWICBitmapFrameEncode> frame;
+    check_hresult(wic->CreateStream(&stream));
+    check_hresult(stream->InitializeFromFilename(file.c_str(), GENERIC_WRITE));
+    check_hresult(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder));
+    check_hresult(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache));
+    check_hresult(encoder->CreateNewFrame(&frame, nullptr));
+    check_hresult(frame->Initialize(nullptr));
+    check_hresult(frame->WriteSource(surface.Get(), nullptr));
+    check_hresult(frame->Commit());
+    check_hresult(encoder->Commit());
+}
+
+} // namespace flux

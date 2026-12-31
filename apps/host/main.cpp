@@ -6,6 +6,7 @@
 #include "encode_lab.h"
 #include "lab.h"
 #include "local_video.h"
+#include "rtc_session.h"
 #include "capture/window_capture.h"
 #include "session/wakeup.h"
 
@@ -241,6 +242,8 @@ int wmain(int argc, wchar_t** argv)
 {
     using namespace flux;
     const std::wstring_view command = argc > 1 ? argv[1] : L"";
+    if (command == L"--rtc")
+        return run_rtc(true, argc, argv);
     if (command == L"--version") {
         std::puts("FluxStream Host " FLUXSTREAM_VERSION);
         return 0;
@@ -251,7 +254,7 @@ int wmain(int argc, wchar_t** argv)
         !((argc == 5 || argc == 6) && command == L"--capture-test")) {
         std::puts("Host [--version | --diagnose | --capture-test SECONDS DIRECTORY SEED [RESIZES] | "
                   "--encoder-probe DIRECTORY SEED | --qp-check DIRECTORY SEED | "
-                  "--local-video NAME [720|1080 [DIRECTORY SEED]]]");
+                  "--local-video NAME [720|1080 [DIRECTORY SEED]] | --rtc NAME [DIRECTORY [--snapshot]]]");
         return command == L"--help" ? 0 : 2;
     }
     try {

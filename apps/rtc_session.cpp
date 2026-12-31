@@ -1,0 +1,429 @@
+#include "rtc_session.h"
+#include "rtc_panel.h"
+#include "flux_rtc.h"
+#include "capture/device.h"
+#include "capture/frame_id.h"
+#include "host/canvas.h"
+#include "session/signaling.h"
+#include "session/wakeup.h"
+
+#include <bit>
+#include <chrono>
+#include <cstdio>
+#include <exception>
+#include <cstring>
+#include <format>
+#include <fstream>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <thread>
+#include <string_view>
+#include <utility>
+
+namespace flux {
+namespace {
+namespace fs = std::filesystem;
+constexpr unsigned width = 1280, height = 720, stride = width * 4;
+
+const FrApi& bridge()
+{
+    // Only --rtc loads the DLL. Keep it resident until process exit so SDK
+    // thread-local destructors can complete after the peer is released.
+    static const auto library = LoadLibraryExW(L"flux_rtc.dll", nullptr,
+        LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!library)
+        throw std::runtime_error("rtc_bridge_unavailable");
+    const auto entry = std::bit_cast<FrEntry>(GetProcAddress(library, "flux_rtc_v1"));
+    if (!entry)
+        throw std::runtime_error("rtc_bridge_version");
+    return *entry();
+}
+
+// W04 intentionally feeds a CPU VP8 encoder. Render only our deterministic
+// canvas and explicitly account for its full readback, separate from W03.
+struct TestSource {
+    Device gpu = create_device();
+    Canvas canvas;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> texture, staging;
+    Microsoft::WRL::ComPtr<IDXGISurface> surface;
+
+    TestSource()
+    {
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = width;
+        desc.Height = height;
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        winrt::check_hresult(gpu.device->CreateTexture2D(&desc, nullptr, &texture));
+        winrt::check_hresult(texture.As(&surface));
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.BindFlags = 0;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        winrt::check_hresult(gpu.device->CreateTexture2D(&desc, nullptr, &staging));
+    }
+
+    void render(unsigned frame, std::uint8_t* pixels)
+    {
+        canvas.render(surface.Get(), frame, 0, 1337);
+        gpu.context->CopyResource(staging.Get(), texture.Get());
+        MappedRead map(gpu, staging.Get(), ReadArea::BgraFrame);
+        const auto bytes = static_cast<const std::uint8_t*>(map.view.pData);
+        for (unsigned y = 0; y < height; ++y)
+            std::memcpy(pixels + y * stride, bytes + y * map.view.RowPitch, stride);
+    }
+};
+
+// Windows runs a modal message loop while dragging a window. Keep the VP8
+// source on its own thread and exchange only the newest preview with the UI.
+class HostFeed {
+public:
+    HostFeed(const FrApi& api, FrPeer* peer)
+        : latest(stride * height), worker([this, &api, peer](std::stop_token stop) {
+            try {
+                winrt::init_apartment(winrt::apartment_type::multi_threaded);
+                TestSource source;
+                std::vector<std::uint8_t> image(stride * height);
+                Cadence cadence(now_us(), 30);
+                unsigned frame = 0;
+                while (!stop.stop_requested()) {
+                    if (cadence.due(now_us())) {
+                        source.render(++frame, image.data());
+                        if (!api.push_frame(peer, image.data(), now_us()))
+                            throw std::runtime_error("VP8 source conversion failed");
+                        std::lock_guard lock(mutex);
+                        if (!first)
+                            first = now_us();
+                        submitted = frame;
+                        image.swap(latest);
+                    }
+                    std::this_thread::sleep_for(std::chrono::microseconds(cadence.deadline() - now_us()));
+                }
+            } catch (...) {
+                std::lock_guard lock(mutex);
+                error = std::current_exception();
+            }
+        })
+    {}
+
+    bool poll(std::vector<std::uint8_t>& pixels, unsigned& frames, Micros& firstTime)
+    {
+        std::lock_guard lock(mutex);
+        if (error)
+            std::rethrow_exception(error);
+        if (frames == submitted)
+            return false;
+        frames = submitted;
+        firstTime = first;
+        pixels.swap(latest);
+        return true;
+    }
+
+    unsigned finish()
+    {
+        worker.request_stop();
+        worker.join();
+        return submitted;
+    }
+
+private:
+    std::mutex mutex;
+    std::vector<std::uint8_t> latest;
+    unsigned submitted = 0;
+    Micros first = 0;
+    std::exception_ptr error;
+    std::jthread worker;
+};
+
+struct Report {
+    bool host;
+    fs::path directory;
+    bool snapshot;
+    Micros start = now_us(), connected = 0, first = 0, verified = 0;
+    unsigned frames = 0, marker = 0, candidatesIn = 0, candidatesOut = 0;
+    FrStatus stats{};
+
+    fs::path file(const char* suffix) const
+    {
+        return directory / ((host ? std::string("host") : std::string("viewer")) + suffix);
+    }
+
+    void write(const char* reason, bool success = true) const
+    {
+        if (directory.empty())
+            return;
+        const char* state = !success || !verified ? "failed" : reason ? "disconnected" : "live";
+        std::ofstream out;
+        out.exceptions(std::ios::badbit | std::ios::failbit);
+        out.open(file(".json"));
+        out << std::format(
+            "{{\"role\":\"{}\",\"transport\":\"webrtc\",\"state\":\"{}\",\"reason\":\"{}\","
+            "\"width\":1280,\"height\":720,\"target_fps\":30,\"codec\":\"{}\",\"dtls_srtp\":{},"
+            "\"connected_ms\":{},\"first_frame_ms\":{},\"verified_ms\":{},"
+            "\"frames\":{},\"pixel_frame\":{},\"rtp_frames\":{},\"rtp_bytes\":{},"
+            "\"cpu_frame_readbacks\":{},\"ice_in\":{},\"ice_out\":{},"
+            "\"channel_open\":{},\"control_ok\":{},\"messages_sent\":{},\"messages_received\":{},",
+            host ? "host" : "viewer", state, reason ? reason : "",
+            stats.vp8 ? "VP8" : "unknown", bool(stats.dtls), connected / 1e3, first / 1e3, verified / 1e3,
+            frames, marker, stats.frames, stats.bytes, host ? frames : 0, candidatesIn, candidatesOut,
+            bool(stats.channel), bool(stats.control), stats.messages_sent, stats.messages_received);
+        // Ports are transient loopback endpoints for cross-checking reports.
+        // Never serialize session identifiers, candidate lines, SDP or credentials.
+        if (stats.local_port && stats.remote_port)
+            out << std::format(
+                "\"selected_pair\":{{\"state\":\"succeeded\",\"protocol\":\"udp\","
+                "\"local_type\":\"host\",\"remote_type\":\"host\","
+                "\"local_ip\":\"127.0.0.1\",\"remote_ip\":\"127.0.0.1\","
+                "\"local_port\":{},\"remote_port\":{}}}}}\n", stats.local_port, stats.remote_port);
+        else
+            out << "\"selected_pair\":null}\n";
+        out.close();
+    }
+};
+
+class Session {
+public:
+    Session(Report& report, RtcPanel& panel, std::wstring_view name)
+        : r(report), panel(panel), pipe(name, r.host),
+          state(r.host, r.host ? static_cast<std::uint64_t>(r.start) : 0),
+          api(bridge()), peer(nullptr, api.destroy), pixels(width * height * 4)
+    {}
+
+    ~Session()
+    {
+        if (source)
+            r.frames = source->finish(); // Stop submitting before the peer releases its track.
+    }
+
+    const char* run()
+    {
+        while (!pipe.connected()) {
+            if (!panel.pump())
+                return "local_close";
+            if (now_us() - r.start > 10'000'000 && (!r.directory.empty() || !r.host))
+                return "signaling_timeout";
+            wake.wait(20'000);
+        }
+        status.phase = RtcPhase::connecting;
+        panel.update(status);
+        const auto start = now_us();
+        peer.reset(api.create(r.host));
+        if (!peer)
+            return "peer_creation";
+        Micros nextStats = 0, lastVideo = start;
+        bool readyWritten = false;
+        while (panel.pump()) {
+            for (int n = 0; n < 8 && pipe.readable(); ++n) {
+                auto incoming = pipe.receive();
+                if (incoming.kind == SignalKind::candidate)
+                    ++r.candidatesIn;
+                for (auto& signal : state.accept(std::move(incoming))) {
+                    if (signal.kind == SignalKind::stop)
+                        return "peer_close";
+                    apply(signal);
+                }
+            }
+
+            const auto now = now_us();
+            FrSignal event;
+            FrStatus current{};
+            api.poll(peer.get(), &event, &current, now >= nextStats);
+            if (now >= nextStats)
+                nextStats = now + 150'000;
+            if (current.error[0]) {
+                r.stats = current;
+                return r.stats.error;
+            }
+            if (current.connection == FR_FAILED)
+                return "ice_failed";
+            if (current.connection == FR_DISCONNECTED)
+                return "peer_disconnected";
+            r.stats = current;
+            if (event.kind == FR_REMOTE_READY) {
+                for (const auto& signal : state.remote_ready())
+                    apply(signal);
+            } else if (event.kind != FR_NONE) {
+                const auto kind = event.kind == FR_OFFER ? SignalKind::offer :
+                                  event.kind == FR_ANSWER ? SignalKind::answer : SignalKind::candidate;
+                pipe.send({kind, state.session(), event.text, event.mid, event.line});
+                if (kind == SignalKind::candidate)
+                    ++r.candidatesOut;
+            }
+            if (current.connection == FR_CONNECTED && !r.connected) {
+                r.connected = now_us() - r.start;
+                if (r.host)
+                    source.emplace(api, peer.get());
+            }
+            if (source) {
+                Micros first{};
+                if (source->poll(pixels, r.frames, first)) {
+                    r.first = first - r.start;
+                    update_image();
+                }
+            } else if (!r.host) {
+                const int pulled = api.pull_frame(peer.get(), pixels.data(), &r.frames);
+                if (pulled < 0)
+                    return "unexpected_decoded_frame";
+                if (pulled) {
+                    update_image();
+                    lastVideo = now_us();
+                }
+            }
+            status.pair = current.local_port && current.remote_port;
+            status.channel = current.channel != 0;
+            status.control = current.control != 0;
+            status.frames = r.frames;
+            status.first_ms = static_cast<unsigned>(r.first / 1000);
+            const bool live = current.connection == FR_CONNECTED && status.pair &&
+                current.vp8 && current.dtls && current.frames && current.bytes &&
+                status.channel && status.control && r.marker;
+            status.phase = live ? RtcPhase::live : RtcPhase::connecting;
+            panel.update(status);
+            if (!r.verified && live)
+                r.verified = now_us() - r.start;
+            // Keep first-frame timing independent of the later diagnostic PNG.
+            if (live && !readyWritten && !r.directory.empty() && (!r.snapshot || r.frames >= 30)) {
+                if (r.snapshot)
+                    panel.snapshot(r.file(".png"));
+                r.write(nullptr);
+                std::ofstream ready;
+                ready.exceptions(std::ios::failbit | std::ios::badbit);
+                ready.open(r.file(".ready"));
+                ready << "live";
+                ready.close();
+                readyWritten = true;
+            }
+            if (!r.verified && now - start >= 12'000'000) {
+                if (!r.connected) return "ice_timeout";
+                if (!status.control) return "control_timeout";
+                if (!r.first || !r.marker) return "video_timeout";
+                return "stats_timeout";
+            }
+            if (r.verified && !r.host && now - lastVideo > 3'000'000)
+                return "video_stalled";
+            wake.wait(event.kind == FR_NONE ? 5'000 : 1);
+        }
+        if (state.session())
+            pipe.send({SignalKind::stop, state.session()});
+        return "local_close";
+    }
+
+private:
+    void apply(const Signal& signal)
+    {
+        // SignalState has already checked lengths, session, direction and ICE policy.
+        FrSignal event;
+        event.kind = signal.kind == SignalKind::offer ? FR_OFFER :
+                     signal.kind == SignalKind::answer ? FR_ANSWER : FR_ICE;
+        event.line = signal.line;
+        std::memcpy(event.text, signal.text.c_str(), signal.text.size() + 1);
+        std::memcpy(event.mid, signal.mid.c_str(), signal.mid.size() + 1);
+        api.input(peer.get(), &event);
+    }
+
+    void update_image()
+    {
+        if (!r.first)
+            r.first = now_us() - r.start;
+        if (const auto value = sample_marker(pixels.data(), stride).value; value && !value->epoch)
+            r.marker = value->frame;
+        panel.image(pixels.data());
+    }
+
+    Report& r;
+    RtcPanel& panel;
+    SignalPipe pipe;
+    SignalState state;
+    const FrApi& api;
+    std::unique_ptr<FrPeer, void(*)(FrPeer*)> peer;
+    std::vector<std::uint8_t> pixels;
+    std::optional<HostFeed> source;
+    RtcStatus status;
+    Wakeup wake;
+};
+
+const wchar_t* describe(std::string_view code)
+{
+    if (code == "peer_close" || code == "peer_disconnected" || code == "signaling_closed")
+        return L"对端已离开，按 Esc 退出后可重新连接";
+    if (code == "signaling_timeout")
+        return L"未找到同名会话，请检查两端的启动参数";
+    if (code == "signaling_io_timeout")
+        return L"信令收发超时，按 Esc 退出后可重新连接";
+    if (code == "invalid_signaling")
+        return L"收到无效信令，会话已停止";
+    if (code == "invalid_name")
+        return L"会话名仅支持英文字母、数字、短横线和下划线";
+    if (code == "ice_timeout" || code == "ice_failed" || code == "loopback_gathering_empty")
+        return L"无法建立本机 UDP 回环连接";
+    if (code == "control_timeout")
+        return L"控制通道未在规定时间内应答";
+    if (code == "video_timeout" || code == "video_stalled")
+        return L"视频帧接收超时";
+    return L"未能验证本机 WebRTC 会话，请检查终端诊断信息";
+}
+
+const char* connect(Report& report, RtcPanel& panel, std::wstring_view name)
+{
+    try {
+        Session session(report, panel, name);
+        return session.run();
+    } catch (const PipeTimeout&) {
+        return "signaling_io_timeout";
+    } catch (const PipeClosed&) {
+        return "signaling_closed";
+    } catch (const ProtocolError&) {
+        return "invalid_signaling";
+    } catch (const winrt::hresult_error&) {
+        return "graphics_error";
+    } catch (const std::invalid_argument&) {
+        return "invalid_name";
+    } catch (const std::exception&) {
+        return "rtc_initialization_or_io";
+    }
+}
+
+} // namespace
+
+int run_rtc(bool host, int argc, wchar_t** argv)
+{
+    if (argc < 3 || argc > 5 || (argc == 5 && std::wstring_view(argv[4]) != L"--snapshot")) {
+        std::puts("Host|Viewer --rtc NAME [DIRECTORY [--snapshot]]");
+        return 2;
+    }
+    try {
+        Report report{host, argc >= 4 ? argv[3] : L"", argc == 5};
+        if (argc >= 4 && !fs::is_directory(report.directory))
+            throw std::invalid_argument("Missing output directory");
+        winrt::check_bool(SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2));
+        winrt::init_apartment(winrt::apartment_type::multi_threaded);
+        RtcPanel panel(host);
+        const char* reason = connect(report, panel, argv[2]);
+        const bool local = std::string_view(reason) == "local_close";
+        const bool closed = local || std::string_view(reason) == "peer_close" ||
+                            std::string_view(reason) == "signaling_closed" ||
+                            std::string_view(reason) == "peer_disconnected";
+        const bool success = (report.verified && closed) || (local && report.directory.empty());
+        report.write(reason, success);
+        if (!success)
+            std::fprintf(stderr, "RTC: %s\n", reason);
+        if (!local) {
+            RtcStatus result;
+            result.phase = success ? RtcPhase::disconnected : RtcPhase::failed;
+            result.reason = describe(reason);
+            panel.update(result);
+            if (report.snapshot)
+                panel.snapshot(report.file("-closed.png"));
+            if (report.directory.empty()) {
+                while (panel.pump())
+                    MsgWaitForMultipleObjectsEx(0, nullptr, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            }
+        }
+        return success ? 0 : 1;
+    } catch (...) {
+        std::fputs("RTC: startup_or_report_failure\n", stderr);
+    }
+    return 1;
+}
+} // namespace flux

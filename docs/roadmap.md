@@ -26,7 +26,7 @@
 
 ## 当前条件与目标
 
-仓库已实现 Host 自绘画布、WGC 采集、独立预览、NVENC 硬编码、固定选区画质对照和 Viewer 的 D3D11VA 硬解显示。构建命令见[项目首页](../README.md)，测量口径与结果见[第 1 周采集](week-01.md)、[第 2 周编码](week-02.md)和[第 3 周双进程视频](week-03.md)。
+仓库已实现 Host 自绘画布、WGC 采集、独立预览、NVENC 硬编码、固定选区画质对照和 Viewer 的 D3D11VA 硬解显示。第 4 周新增了独立的 WebRTC 回环演示。构建命令见[项目首页](../README.md)，测量口径与结果见[第 1 周采集](week-01.md)、[第 2 周编码](week-02.md)、[第 3 周双进程视频](week-03.md)和[第 4 周 WebRTC 回环](week-04.md)。
 
 首版针对单台 Windows 11 电脑和支持 H.264 硬件编解码的 NVIDIA 显卡。先实现 Win32 测试窗口，设置界面、系统音频和双机功能后置。
 
@@ -56,7 +56,7 @@ FluxStream/
 
 ## 快速验证约定
 
-以下命令在已启用 MSVC x64 的项目根目录 PowerShell 中运行。当前 lab 脚本支持 doctor、capture、encoder-probe、qp-check 和 local-video。第 4 周起的场景随相应功能逐步实现。
+以下命令在已启用 MSVC x64 的项目根目录 PowerShell 中运行。当前 lab 脚本支持 doctor、capture、encoder-probe、qp-check、local-video 和 rtc-smoke。第 5 周起的场景随相应功能逐步实现。
 
 ```powershell
 cmake --preset win-release
@@ -68,9 +68,10 @@ pwsh -File tools/setup-video.ps1
 pwsh -File tools/lab.ps1 -Case encoder-probe
 pwsh -File tools/lab.ps1 -Case qp-check
 pwsh -File tools/lab.ps1 -Case local-video
+pwsh -File tools/lab.ps1 -Case rtc-smoke
 ```
 
-验证脚本负责启动与关闭测试程序，限制运行时长，将日志和结果保存到 `runs/<run_id>/`。local-video 场景会启动 Host 和 Viewer 两个独立进程。每周工作结束时保存能运行的版本、环境清单和一次基准。单元测试可以在无桌面环境运行，WGC 与呈现测试需要交互式桌面。
+验证脚本负责启动与关闭测试程序，限制运行时长，将日志和结果保存到 `runs/<run_id>/`。local-video 和 rtc-smoke 场景会启动 Host 和 Viewer 两个独立进程。每周工作结束时保存能运行的版本、环境清单和一次基准。单元测试可以在无桌面环境运行，WGC 与呈现测试需要交互式桌面。
 
 ## 阶段 1 · W01 · 可重复的采集源
 
@@ -167,15 +168,17 @@ pwsh -File tools/lab.ps1 -Case local-video
 
 ### 自动验证
 
-- [ ] `ctest --preset win-release -R "signaling|candidate|session_state" --no-tests=error` 验证早到候选、过期消息、断线和非回环候选拒绝。
+- [x] `ctest --preset win-release -R "signaling|candidate|session_state" --no-tests=error` 验证早到候选、过期消息、断线和非回环候选拒绝。
 
 ### 自动化场景验收
 
-- [ ] `pwsh -File tools/lab.ps1 -Case rtc-smoke` 重复连接 10 次。每次拿到 1 帧、1 次控制应答和真实回环候选对，异常超时要有原因。
+- [x] `pwsh -File tools/lab.ps1 -Case rtc-smoke` 重复连接 10 次。每次拿到 1 帧、1 次控制应答和真实回环候选对，异常超时要有原因。
 
 ### 人工验收
 
 - [ ] 查看连接面板，确认没有把管道画面当成 WebRTC 成功。重启任意一端，界面能显示断开而非假装维持直播。
+
+实机 10 轮全部通过。额外重启 Host 和 Viewer 后，旧窗口均保持“已断开”，已检查双方断开时的面板截图。构建版本、首帧口径与异常测试见[第 4 周实测](week-04.md)。
 
 ## 阶段 5 · W05–06 · GPU 视频接入 WebRTC
 

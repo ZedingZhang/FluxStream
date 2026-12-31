@@ -4,7 +4,7 @@
 
 在同一台电脑上打开两个独立程序。Host 显示滚动代码、中文表格和 CAD 尺寸标注，Viewer 接收压缩视频。用户在 Viewer 点击、拖动、键入，Host 的测试画布响应。把视频预算从 8 Mbps 降到 2 Mbps，切换普通编码、边缘检测和 AI 三种策略，检查小数点、负号、括号和汉字笔画能否保留。最后导出同一帧的原图、解码图、局部放大图和延迟分布。
 
-> 第一个技术决策是把 AI 放到发送端。文字位置由模型判断，像素仍由原图编码，接收端不需要模型。先让手工指定的文字区域取得可测收益，再投入训练。本文给出设计目标与实验参数。已有的实测记录包括[采集与预览](week-01.md)、[硬编码与局部画质](week-02.md)和[双进程本机视频](week-03.md)。
+> 第一个技术决策是把 AI 放到发送端。文字位置由模型判断，像素仍由原图编码，接收端不需要模型。先让手工指定的文字区域取得可测收益，再投入训练。本文给出设计目标与实验参数。已有的实测记录包括[采集与预览](week-01.md)、[硬编码与局部画质](week-02.md)、[双进程本机视频](week-03.md)和[WebRTC 回环](week-04.md)。
 
 配套的[单人开发计划](roadmap.md)给出 12 周里程碑、首周日程、风险和逐项验收。
 
@@ -58,7 +58,7 @@ NVENC H.264 ◄─────────────────────�
 
 主程序用 CMake Presets 固定 x64 Release 与 RelWithDebInfo。第 1 周同时检查 Windows SDK、C++/WinRT、GPU 驱动、Video Codec SDK API 版本、FFmpeg 解码器、Python 及可用空间。AI 阶段再锁定兼容的 CUDA、TensorRT、PyTorch、ONNX opset。把具体版本、提交号、编译参数和 GPU LUID 写入每份实验清单。
 
-libwebrtc 使用 [depot_tools、GN 与 Ninja](https://webrtc.github.io/webrtc-org/native-code/development/) 单独构建，锁定一个已跑通的提交。先编译最小建连程序。建议在同一 GN 工具链编译薄适配层，以 C ABI 导出不透明句柄、回调和显式释放函数。GN 与 CMake 模块之间不跨边界传 STL、异常或转移堆内存释放责任。D3D 纹理通过 COM 引用约定交接。适配层编不过时，优先保住本地硬编硬解和 AI 实验。
+W04 的 [rtc_bridge](../rtc_bridge/README.md) 由 GN 和 Ninja 用 Chromium clang-cl、libc++ 编译，链接固定版本的 [libwebrtc M161 预编译静态库](https://github.com/shiguredo-webrtc-build/webrtc-build/releases/tag/m161.8219.0.0)。CMake 构建的 MSVC 程序通过 C ABI 使用不透明句柄、轮询和显式释放函数。模块之间只传定长数据和借用的缓冲区，不跨边界传 STL、异常或转移堆内存释放责任。若要从上游源码重建库，另需按[原生构建说明](https://webrtc.github.io/webrtc-org/native-code/development/)同步完整工具链。后续 GPU 模式将通过 COM 引用约定交接 D3D 纹理。
 
 ## 3. 采集、编码和渲染
 
@@ -108,6 +108,8 @@ libwebrtc 使用 [depot_tools、GN 与 Ninja](https://webrtc.github.io/webrtc-or
 - 管道设置仅允许当前登录会话的 DACL 与 `PIPE_REJECT_REMOTE_CLIENTS`，使用唯一会话名、版本和长度校验。不要记录原始 SDP、ICE 凭据或用户键入文本。[命名管道权限](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights) · [CreateNamedPipeW](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-createnamedpipew)
 - libwebrtc [默认忽略回环网卡](https://chromium.googlesource.com/external/webrtc/+/refs/heads/main/rtc_base/network.h#51)。在创建连接前，按锁定版本的 [工厂 Options](https://webrtc.googlesource.com/src/+/refs/heads/main/api/peer_connection_interface.h#1564) 允许 loopback。测试模式还要限制网络枚举与候选交换到回环 host UDP，检查 SDP 内及增量候选，禁用外部 STUN/TURN。用 GetStats 验证最终选择的候选对确为回环，连接方式不符即失败。不要把本地信令当成媒体走回环的证明。
 - 如果回环候选失败，记录本地候选和筛选原因，检查工厂设置与网络管理器，先切回 pipe 保证 GPU 和 AI 工作独立推进。不得悄悄改用外网。链路调试也保留 [WebRTC 标准安全机制](https://www.rfc-editor.org/rfc/rfc8827.html)。
+
+W04 已实现只读阶段。Host 在独立线程上生成 720p30 测试图并读回 BGRA，适配层转 I420 后交给 VP8 编码器。Viewer 从解码回调取最新图像。控制通道只交换一次 ping 和 pong。退出时停止源线程、释放轨道和连接并清空面板。详细判定条件见[回环实测](week-04.md)。
 
 ### 4.2 硬件编解码适配
 

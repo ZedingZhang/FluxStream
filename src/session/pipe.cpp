@@ -13,7 +13,6 @@ namespace {
 
 constexpr DWORD clientRights = FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
 constexpr ULONGLONG timeoutMs = 500;
-constexpr ULONGLONG handshakeMs = 3000;
 
 [[noreturn]] void system_failure(const char* operation, DWORD error = GetLastError())
 {
@@ -43,7 +42,7 @@ struct LogonSid {
     }
 };
 
-winrt::file_handle make_server(const std::wstring& name)
+winrt::file_handle make_server(const std::wstring& name, DWORD inputBuffer)
 {
     // A logon SID is narrower than the user SID. Avoid FILE_GENERIC_WRITE:
     // FILE_APPEND_DATA also authorizes creation of another pipe instance.
@@ -60,7 +59,7 @@ winrt::file_handle make_server(const std::wstring& name)
     winrt::file_handle pipe(CreateNamedPipeW(name.c_str(),
         PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
         PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-        1, 256 * 1024, 4096, static_cast<DWORD>(timeoutMs), &security));
+        1, 256 * 1024, inputBuffer, static_cast<DWORD>(timeoutMs), &security));
     if (!pipe)
         system_failure("CreateNamedPipe");
     return pipe;
@@ -81,15 +80,17 @@ void verify_server(HANDLE pipe)
 
 } // namespace
 
-struct Pipe::State {
+struct LocalPipe::State {
     bool server, accepting = false, active = false;
+    const ULONGLONG handshakeMs;
     ULONGLONG firstRequestDeadline = 0;
     std::wstring name;
     winrt::file_handle pipe;
     winrt::handle event{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
     OVERLAPPED op{};
 
-    State(std::wstring_view suffix, bool server) : server(server)
+    State(std::wstring_view suffix, bool server, Channel channel)
+        : server(server), handshakeMs(channel == Channel::video ? 3000 : 10000)
     {
         if (suffix.empty() || suffix.size() > 96 || !std::all_of(suffix.begin(), suffix.end(), [](wchar_t c) {
                 return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') ||
@@ -98,10 +99,11 @@ struct Pipe::State {
             throw std::invalid_argument("Invalid local pipe name");
         if (!event)
             system_failure("Create pipe event");
-        name = LR"(\\.\pipe\FluxStream-)";
+        // A video suffix can never select the signaling namespace, or vice versa.
+        name = channel == Channel::video ? LR"(\\.\pipe\FluxStream-)" : LR"(\\.\pipe\FluxStream.Signal-)";
         name += suffix;
         if (server)
-            pipe = make_server(name);
+            pipe = make_server(name, channel == Channel::video ? 4096 : 128 * 1024);
     }
 
     ~State() { reset(); }
@@ -138,6 +140,10 @@ struct Pipe::State {
     [[noreturn]] void failed(DWORD error)
     {
         reset();
+        if (error == ERROR_TIMEOUT || error == ERROR_SEM_TIMEOUT)
+            throw PipeTimeout("Pipe deadline exceeded");
+        if (error != ERROR_BROKEN_PIPE && error != ERROR_PIPE_NOT_CONNECTED && error != ERROR_NO_DATA)
+            system_failure("Pipe I/O", error);
         throw PipeClosed(std::format("Pipe transfer failed (Win32 {})", error));
     }
 
@@ -217,25 +223,26 @@ struct Pipe::State {
     }
 };
 
-Pipe::Pipe(std::wstring_view suffix, bool server) : state_(std::make_unique<State>(suffix, server))
+LocalPipe::LocalPipe(std::wstring_view suffix, bool server, Channel channel)
+    : state_(std::make_unique<State>(suffix, server, channel))
 {
     connected();
 }
 
-Pipe::~Pipe() = default;
+LocalPipe::~LocalPipe() = default;
 
-bool Pipe::connected()
+bool LocalPipe::connected()
 {
     auto& s = *state_;
     if (!s.active) {
         s.active = s.server ? s.accept() : s.connect();
         if (s.active && s.server)
-            s.firstRequestDeadline = GetTickCount64() + handshakeMs;
+            s.firstRequestDeadline = GetTickCount64() + s.handshakeMs;
     }
     return s.active;
 }
 
-bool Pipe::readable()
+bool LocalPipe::readable()
 {
     auto& s = *state_;
     if (!s.active)
@@ -249,30 +256,45 @@ bool Pipe::readable()
     return available != 0;
 }
 
+void LocalPipe::disconnect() noexcept { state_->reset(); }
+
+void LocalPipe::write_message(std::span<const std::uint8_t> header, std::span<const std::uint8_t> payload)
+{
+    const auto deadline = GetTickCount64() + timeoutMs;
+    state_->transfer(header, deadline);
+    state_->transfer(payload, deadline);
+}
+
+std::uint64_t LocalPipe::read_header(std::span<std::uint8_t> header)
+{
+    const auto deadline = GetTickCount64() + timeoutMs;
+    state_->transfer(header, deadline);
+    return deadline;
+}
+
+void LocalPipe::read_payload(std::span<std::uint8_t> payload, std::uint64_t deadline)
+{
+    state_->transfer(payload, deadline);
+    state_->firstRequestDeadline = 0;
+}
+
 void Pipe::send(const Message& message)
 {
-    const auto header = wire::encode(message);
-    const auto deadline = GetTickCount64() + timeoutMs;
-    state_->transfer(std::span<const std::uint8_t>(header), deadline);
-    state_->transfer(std::span<const std::uint8_t>(message.payload), deadline);
+    write_message(wire::encode(message), message.payload);
 }
 
 Message Pipe::receive()
 {
     wire::Header header{};
-    const auto deadline = GetTickCount64() + timeoutMs;
-    state_->transfer(std::span<std::uint8_t>(header), deadline);
+    const auto deadline = read_header(header);
     try {
         auto message = wire::decode(header);
-        state_->transfer(std::span<std::uint8_t>(message.payload), deadline);
-        state_->firstRequestDeadline = 0;
+        read_payload(message.payload, deadline);
         return message;
     } catch (const ProtocolError&) {
         disconnect();
         throw;
     }
 }
-
-void Pipe::disconnect() noexcept { state_->reset(); }
 
 } // namespace flux

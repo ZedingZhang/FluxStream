@@ -1,7 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [ValidateSet('doctor', 'capture', 'encoder-probe', 'qp-check', 'local-video')] [string]$Case = 'doctor',
+    [ValidateSet('doctor', 'capture', 'encoder-probe', 'qp-check', 'local-video', 'rtc-smoke')] [string]$Case = 'doctor',
     [ValidateRange(15, 600)] [int]$Seconds = 180,
     [ValidateRange(10, 120)] [int]$ResizeCount = 10,
     [uint32]$Seed = 1337
@@ -167,6 +167,10 @@ function Test-LabCapture([string]$Directory) {
 }
 
 if (!(Test-Path -LiteralPath $hostExe)) { throw "Build $preset first. Missing $hostExe" }
+if ($Case -eq 'rtc-smoke' -and ($PSBoundParameters.ContainsKey('ResizeCount') -or
+    $PSBoundParameters.ContainsKey('Seconds') -or $PSBoundParameters.ContainsKey('Seed'))) {
+    throw 'rtc-smoke uses ten fixed VP8 trials. Omit -Seconds, -ResizeCount and -Seed.'
+}
 if ($Case -eq 'local-video' -and (!(Test-Path -LiteralPath $viewerExe) -or
     $PSBoundParameters.ContainsKey('ResizeCount'))) {
     throw 'Local video requires Viewer.exe and fixed dimensions. Omit -ResizeCount.'
@@ -183,7 +187,7 @@ Write-Host "Run directory: $runDir"
 $cache = @{}
 if (Test-Path -LiteralPath "$build/CMakeCache.txt") {
     foreach ($line in Get-Content -LiteralPath "$build/CMakeCache.txt") {
-        if ($line -match '^(CMAKE_\w+):\w+=(.*)$') { $cache[$Matches[1]] = $Matches[2] }
+        if ($line -match '^(CMAKE_\w+|FLUXSTREAM_RTC):\w+=(.*)$') { $cache[$Matches[1]] = $Matches[2] }
     }
 }
 $dependencies = Get-Content -LiteralPath "$root/deps.lock.json" -Raw | ConvertFrom-Json
@@ -221,9 +225,26 @@ $manifest = [ordered]@{
     gpu = $gpu; fonts = @(Get-LabFonts); tools = $tools
     dependencies = $dependencies
 }
+if ($Case -eq 'rtc-smoke') {
+    $bridge = Join-Path $build 'flux_rtc.dll'
+    if ($cache['FLUXSTREAM_RTC'] -ne 'ON' -or !(Test-Path -LiteralPath $bridge) -or !$manifest.viewer_sha256) {
+        throw 'Rebuild Host and Viewer with FLUXSTREAM_RTC enabled.'
+    }
+    $manifest.trials = 10
+    $manifest.bridge_sha256 = (Get-FileHash -LiteralPath $bridge).Hash
+    $manifest.compile_flags = @($cache['CMAKE_CXX_FLAGS'], $cache['CMAKE_CXX_FLAGS_RELEASE'])
+    $manifest.bridge_build_sha256 = (Get-FileHash -LiteralPath "$root/rtc_bridge/BUILD.gn").Hash
+    $tools.gn = @{ revision = $dependencies.webrtc.gn_revision }
+    $tools.clang = @{ version = $dependencies.webrtc_sdk.clang_version }
+    foreach ($tool in $tools.Values) { if ($tool) { $tool.Remove('path') } }
+}
 $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$runDir/manifest.json" -Encoding utf8
 Write-Host "GPU: $($gpu | ConvertTo-Json -Compress)"
-if ($Case -eq 'capture') {
+if ($Case -eq 'rtc-smoke') {
+    . "$PSScriptRoot/local-video.ps1"
+    . "$PSScriptRoot/rtc-smoke.ps1"
+    Invoke-RtcSmoke
+} elseif ($Case -eq 'capture') {
     if (!$gpu.wgc_supported) { throw 'Windows Graphics Capture unavailable' }
     Invoke-LabProcess $hostExe @('--capture-test', $Seconds, $runDir, $Seed, $ResizeCount) ($Seconds + 30)
     Test-LabCapture $runDir

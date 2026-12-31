@@ -22,5 +22,22 @@
     "depot_tools_revision": "5155865cca5e79641f6f1c731279a428e2aa1b63",
     "gn_revision": "3592282f644d1cad80a621d2789de2b6cf6ce16a",
     "gn_windows_amd64_sha256": "261be2f8e3c9f7110bd4d70bbb30e06faf388a583bb8d8f78c54f46fe521e09d"
+  },
+  "webrtc_sdk": {
+    "tag": "m161.8219.0.0",
+    "revision": "4861d8c0bf592de7af462ca4f507f86f9f281796",
+    "windows_x86_64_sha256": "213324fe085b06c3a278d427a16a8e86ce5374924fc137f80753d054f191ed8e",
+    "webrtc_lib_sha256": "3f7e07c33b75e9c5f2148a7368f218ee43f68ef20bc73f3a4321705601007d21",
+    "include_tree_sha256": "2df9b6a29c9df2e892cafef790ebf98cb6bf6ff2a401d1424fa609d842ffcc91",
+    "gn_exe_sha256": "7c98bc3e3cdea80a43fda0491882368e7e3160f6df8c96f8aec11b3f1155e06e",
+    "clang_version": "llvmorg-24-init-22876-g87a9299d-3",
+    "clang_windows_sha256": "b2671cbcef618e4d645d0009434707c3a7c4551b2ffc950a890b7df0b2903497",
+    "clang_cl_sha256": "4cf7747f15ae3ae50cd66fac069ed387e0cd902f4b5556e8be5321c81337c76d",
+    "lld_link_sha256": "eaac47b5971e7c5f871bfe65ff30bac2b3097926da0f195c1a9bf536061b1222",
+    "libcxx_revision": "9eef546d253af069690a233e59cb7951cbd1a181",
+    "libcxx_include_tree_sha256": "27ccc706434054985fb5177cf83033b4d12c017986f2d8b6a1c5969a29757a88",
+    "buildtools_revision": "4713b9cdc3c300a3ce5aed3d490574901ea2fd7f",
+    "config_site_sha256": "8ea40a85f68cb137df02259067eefd7c09e72984573c11a966d0fe5c6d6e6a96",
+    "assertion_handler_sha256": "6f9934bea04c9e23f264a82725925354274af6ca2651a1056a737f96a73d0193"
   }
 }

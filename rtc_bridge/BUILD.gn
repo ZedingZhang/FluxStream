@@ -1,0 +1,38 @@
+# Build with the Chromium C++ ABI matching the pinned native WebRTC library.
+sdk = rebase_path("../out/rtc/sdk-w04", root_build_dir)
+inc = "$sdk/webrtc/include"
+toolchain("chromium_win") {
+  tool("cxx") {
+    depsformat = "msvc"
+    command = "$sdk/llvm/bin/clang-cl.exe /nologo /showIncludes {{defines}} {{cflags}} /I$sdk/libcxx /I$inc /I$inc/third_party/abseil-cpp /I$inc/third_party/libyuv/include /c {{source}} /Fo{{output}}"
+    outputs = [ "{{source_out_dir}}/{{source_name_part}}.obj" ]
+  }
+  tool("solink") {
+    command = "$sdk/llvm/bin/lld-link.exe /nologo /dll /out:{{output}} {{inputs}} $sdk/webrtc/lib/webrtc.lib {{ldflags}}"
+    outputs = [ "{{root_out_dir}}/{{target_output_name}}{{output_extension}}" ]
+    default_output_extension = ".dll"
+  }
+}
+
+shared_library("flux_rtc") {
+  sources = [ "bridge.cc", "flux_rtc.h" ]
+  inputs = [ "../out/rtc/sdk-w04/webrtc/lib/webrtc.lib" ]
+  cflags = [
+    "/std:c++20", "/MT", "/O2", "/GR-",
+    "-Wno-nullability-completeness", "-Wno-nullability-extension",
+  ]
+  defines = [
+    "WIN32", "_WINDOWS", "NDEBUG", "WIN32_LEAN_AND_MEAN", "NOMINMAX",
+    "UNICODE", "_UNICODE", "WEBRTC_WIN", "_CRT_SECURE_NO_WARNINGS",
+    "_LIBCPP_DISABLE_VISIBILITY_ANNOTATIONS",
+    "_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE",
+    "_ITERATOR_DEBUG_LEVEL=0",
+  ]
+  ldflags = [
+    "user32.lib", "ole32.lib", "oleaut32.lib", "gdi32.lib", "ws2_32.lib",
+    "iphlpapi.lib", "secur32.lib", "bcrypt.lib", "winmm.lib", "dmoguids.lib",
+    "wmcodecdspuuid.lib", "msdmo.lib", "strmiids.lib", "advapi32.lib", "shell32.lib",
+    "crypt32.lib", "ntdll.lib", "uuid.lib", "shlwapi.lib", "synchronization.lib",
+    "userenv.lib", "winhttp.lib", "dnsapi.lib", "runtimeobject.lib",
+  ]
+}

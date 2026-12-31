@@ -1,8 +1,31 @@
-# WebRTC 构建探查
+# WebRTC 原生适配层
 
-**W01 已在 Windows x64 编译并运行两个上游组件。完整的 libwebrtc 和 PeerConnection 仍待 W04 验证。** 此处的独立 GN 目标不进入 Host、Viewer 的 CMake 构建。
+**W04 已在 Windows x64 上用两个 PeerConnection 传输 VP8 视频并交换 DataChannel 消息。** [实测报告](../docs/week-04.md)包含判定条件与逐轮数据。
 
-## 重跑小目标
+## 构建并验证
+
+在项目根目录的 x64 Developer PowerShell 运行。需安装 PowerShell 7.2+、Windows SDK、CMake 和 Ninja。
+
+```powershell
+cmake --preset win-release -DFLUXSTREAM_RTC=ON
+cmake --build --preset win-release
+pwsh -NoProfile -File tools/lab.ps1 -Case rtc-smoke
+```
+
+[WebRTC.cmake](../cmake/WebRTC.cmake) 让 Host 和 Viewer 依赖 `rtc_bridge` 目标，也可单独执行 `cmake --build --preset win-release --target rtc_bridge`。首次构建会运行 [setup.ps1](setup.ps1)，缓存文件在 `out/rtc/`。重新运行脚本可复核工具和头文件，无需把 SDK 加入系统 PATH。
+
+| 输入 | 锁定值与用途 |
+|---|---|
+| [WebRTC Build for Windows x86_64](https://github.com/shiguredo-webrtc-build/webrtc-build/releases/tag/m161.8219.0.0) | Shiguredo 的 `m161.8219.0.0` 包，内含 `webrtc.lib`、头文件、`VERSIONS` 和 `NOTICE`。上游提交为 `4861d8c0bf592de7af462ca4f507f86f9f281796` |
+| Chromium clang-cl 与 lld-link | `llvmorg-24-init-22876-g87a9299d-3`，匹配 SDK 的 Chromium C++ ABI |
+| libc++ 与 buildtools | `9eef546d253af069690a233e59cb7951cbd1a181` 的头文件，搭配 `4713b9cdc3c300a3ce5aed3d490574901ea2fd7f` 的两个配置文件 |
+| GN | 沿用 W01 锁定的 `3592282f644d1cad80a621d2789de2b6cf6ce16a`，在 `out/rtc/bridge/` 生成 Ninja 规则 |
+
+[deps.lock.json](../deps.lock.json) 中的 `webrtc_sdk` 单独记录运行版本。[构建规则](BUILD.gn)用 GN 和 Ninja 编译 [bridge.cc](bridge.cc)，链接预编译的静态库并输出 `flux_rtc.dll`，复制到两个 exe 所在目录。这里没有在本机编译整个上游源码树。初次下载合计约 833 MiB，解压还需额外空间。脚本核对版本、压缩包、库、编译器和选定头文件树的 SHA-256。Gitiles 动态生成的 libc++ 压缩包以展开后的文件树校验。仓库只提交构建规则、代码和锁定值。
+
+[flux_rtc.h](flux_rtc.h) 定义唯一导出入口 `flux_rtc_v1`，通过函数表创建和销毁不透明对象。MSVC 应用仅在 `--rtc` 模式加载 DLL，图像和信令通过调用方缓冲区传递。每个进程一个会话，UI 线程负责轮询和信令。Host 的单独送帧线程先于 PeerConnection 停止。适配层在 WebRTC 信令线程上注销观察者、移除接收端、关闭连接并释放工厂，最后停止信令线程和网络线程。异步 SDP 和统计回调只持有共享消息队列及状态。
+
+## 重跑 W01 独立小目标
 
 需要 PowerShell 7、MSVC x64 的 Native Tools 环境、Windows SDK 以及 PATH 中的 Ninja。在项目根目录运行。
 
@@ -28,11 +51,11 @@ pwsh -NoProfile -File rtc_bridge/probe.ps1
 
 [probe.cc](probe/probe.cc) 用上游 `byte_io.h` 检查 90 kHz 时钟下 60 fps 的 1,500 tick 增量与网络字节序，调用未经修改的 `exp_filter.cc` 验证指数平滑和重置。正常输出包含 `PASS: WebRTC byte_io and ExpFilter (isolated sources only)`。这一步没有创建网络连接，也没有验证媒体收发、编解码适配或完整静态库的链接。
 
-## W04 复试完整上游构建
+## 可选的 W01 上游源码构建复试
 
-本次另以锁定版上游 [根 .gn](https://webrtc.googlesource.com/src/+/9c32e0df59a8c19b7f8d25255da1b9e911fc29fa/.gn#9) 和 BUILD.gn 运行 `gn gen`。稀疏源码目录缺少 `//build/dotfile_settings.gni`，GN 在第 9 行导入处退出，状态码 1。该文件由 Chromium 的 build 依赖提供。小目标的自定义构建规则仅用于隔离验证，不能替代上游依赖同步。
+W01 另以锁定版上游 [根 .gn](https://webrtc.googlesource.com/src/+/9c32e0df59a8c19b7f8d25255da1b9e911fc29fa/.gn#9) 和 BUILD.gn 运行 `gn gen`。稀疏源码目录缺少 `//build/dotfile_settings.gni`，GN 在第 9 行导入处退出，状态码 1。该文件由 Chromium 的 build 依赖提供。小目标的自定义构建规则仅用于隔离验证，不能替代上游依赖同步。
 
-以下命令供完整构建时复试，**本次未执行**。请在安装好完整 [Windows 编译环境](https://chromium.googlesource.com/chromium/src/+/main/docs/windows_build_instructions.md) 的新 PowerShell 7 会话，从项目根目录开始。此步骤按照 [WebRTC 原生构建说明](https://webrtc.github.io/webrtc-org/native-code/development/) 使用 depot_tools 与上游 GN 工具链，首次同步需要多 GB 下载。使用新的独立检出目录，避免覆盖已有开发环境。
+以下命令保留给需要复试 W01 版本的开发者，**未在 W04 构建中执行**。请在安装好完整 [Windows 编译环境](https://chromium.googlesource.com/chromium/src/+/main/docs/windows_build_instructions.md) 的新 PowerShell 7 会话，从项目根目录开始。此步骤按照 [WebRTC 原生构建说明](https://webrtc.github.io/webrtc-org/native-code/development/) 使用 depot_tools 与上游 GN 工具链，首次同步需要多 GB 下载。使用新的独立检出目录，避免覆盖已有开发环境。
 
 ```powershell
 $pin = (Get-Content -Raw deps.lock.json | ConvertFrom-Json).webrtc
@@ -61,4 +84,4 @@ autoninja -C out/Flux webrtc
 if ($LASTEXITCODE) { throw 'Check upstream webrtc target' }
 ```
 
-先确认上游 [rtc_numerics](https://webrtc.googlesource.com/src/+/9c32e0df59a8c19b7f8d25255da1b9e911fc29fa/rtc_base/BUILD.gn) 及 [webrtc](https://webrtc.googlesource.com/src/+/9c32e0df59a8c19b7f8d25255da1b9e911fc29fa/BUILD.gn#545) 均可编译，再以两个独立进程验证 VP8、DataChannel 和实际选中的回环候选对。后续验收见[第 4 周开发计划](../docs/roadmap.md)。
+先确认上游 [rtc_numerics](https://webrtc.googlesource.com/src/+/9c32e0df59a8c19b7f8d25255da1b9e911fc29fa/rtc_base/BUILD.gn) 及 [webrtc](https://webrtc.googlesource.com/src/+/9c32e0df59a8c19b7f8d25255da1b9e911fc29fa/BUILD.gn#545) 均可编译。该版本与 W04 的 SDK 独立锁定，替换前需要核对工具链、API 和 ABI 并重跑整个 [rtc-smoke 场景](../tools/rtc-smoke.ps1)。

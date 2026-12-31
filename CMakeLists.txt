@@ -37,9 +37,9 @@ if(WIN32)
     target_compile_definitions(flux_desktop PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
     target_link_libraries(flux_desktop PUBLIC d3d11 dxgi dxguid d2d1 dwrite dwmapi windowsapp windowscodecs advapi32)
     include(cmake/FFmpeg.cmake)
+    include(cmake/WebRTC.cmake)
     target_link_libraries(Viewer PRIVATE flux_decoder)
     target_sources(Host PRIVATE
-        apps/host/canvas.cpp
         apps/host/encode_lab.cpp
         apps/host/local_video.cpp
         apps/host/qp_lab.cpp
@@ -88,6 +88,12 @@ if(BUILD_TESTING)
             "-DVIEWER=$<TARGET_FILE:Viewer>" "-DHOST=$<TARGET_FILE:Host>"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/exit_codes.cmake")
         set_tests_properties(pipe decoder timestamp PROPERTIES TIMEOUT 25)
+        add_executable(signaling_tests tests/signaling.cpp)
+        target_link_libraries(signaling_tests PRIVATE flux_session)
+        foreach(test IN ITEMS signaling candidate session_state)
+            add_test(NAME ${test} COMMAND signaling_tests ${test})
+            set_tests_properties(${test} PROPERTIES TIMEOUT 20)
+        endforeach()
     endif()
     find_program(PWSH_EXECUTABLE pwsh)
     if(PWSH_EXECUTABLE)

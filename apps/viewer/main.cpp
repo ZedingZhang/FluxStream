@@ -2,6 +2,7 @@
 
 #ifdef _WIN32
 #include "session/pipe.h"
+#include "rtc_session.h"
 #include "session/timeline.h"
 #include "session/wakeup.h"
 #include "video/decoder.h"
@@ -274,13 +275,15 @@ private:
 int wmain(int argc, wchar_t** argv)
 {
     const std::wstring_view cmd = argc > 1 ? argv[1] : L"";
+    if (cmd == L"--rtc")
+        return flux::run_rtc(false, argc, argv);
     if (argc == 2 && cmd == L"--version") {
         std::puts("FluxStream Viewer " FLUXSTREAM_VERSION);
         return 0;
     }
     if (cmd != L"--local-video" || (argc != 3 && argc != 5 && argc != 6) ||
         (argc == 6 && std::wstring_view(argv[5]) != L"--snapshot")) {
-        std::puts("Viewer --local-video NAME [DIRECTORY INDEX [--snapshot]]");
+        std::puts("Viewer --local-video NAME [DIRECTORY INDEX [--snapshot]] | --rtc NAME [DIRECTORY [--snapshot]]");
         return cmd == L"--help" ? 0 : 2;
     }
     try {
