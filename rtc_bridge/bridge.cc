@@ -5,6 +5,7 @@
 #include "api/audio_codecs/builtin_audio_decoder_factory.h"
 #include "api/audio_codecs/builtin_audio_encoder_factory.h"
 #include "api/create_modular_peer_connection_factory.h"
+#include "api/data_channel_interface.h"
 #include "api/enable_media.h"
 #include "api/environment/environment_factory.h"
 #include "api/make_ref_counted.h"
@@ -41,6 +42,16 @@ namespace {
 using namespace webrtc;
 using Pc = PeerConnectionInterface;
 constexpr int width = 1280, height = 720;
+constexpr size_t input_limit = 256;
+
+// Only compare moves competing for the same slot. The application validates
+// the packet, authorization and ordering against already delivered actions.
+uint32_t move_sequence(const FrInput& input)
+{
+    uint32_t seq;
+    std::memcpy(&seq, input.bytes + 8, sizeof(seq)); // Windows x64, little endian.
+    return seq;
+}
 
 // Match the app's QPC origin and conversion, including on long uptimes.
 int64_t qpc_us()
@@ -317,7 +328,18 @@ struct FrPeer final : webrtc::PeerConnectionObserver, webrtc::DataChannelObserve
         auto channel = pc->CreateDataChannelOrError("control", nullptr);
         if (!channel.ok())
             return false;
-        attach(channel.MoveValue());
+        data = channel.MoveValue();
+        data->RegisterObserver(this);
+        if (box->h264 && box->h264->backend.hardware) {
+            DataChannelInit init;
+            init.ordered = false;
+            init.maxRetransmits = 0;
+            auto moves = pc->CreateDataChannelOrError("motion", &init);
+            if (!moves.ok())
+                return false;
+            motion = moves.MoveValue();
+            motion->RegisterObserver(&motion_observer);
+        }
         pc->SetLocalDescription(make_ref_counted<Local>(box));
         return true;
     }
@@ -328,11 +350,14 @@ struct FrPeer final : webrtc::PeerConnectionObserver, webrtc::DataChannelObserve
             signaling->BlockingCall([this] {
                 if (data)
                     data->UnregisterObserver();
+                if (motion)
+                    motion->UnregisterObserver();
                 if (track)
                     track->RemoveSink(this);
                 if (pc)
                     pc->Close();
                 data = nullptr;
+                motion = nullptr;
                 track = nullptr;
                 sender = nullptr;
                 source = nullptr;
@@ -422,45 +447,119 @@ struct FrPeer final : webrtc::PeerConnectionObserver, webrtc::DataChannelObserve
             stream->backend.notify_frame(stream->backend.context);
     }
 
-    void attach(scoped_refptr<DataChannelInterface> channel)
-    {
-        data = std::move(channel);
-        data->RegisterObserver(this);
-    }
+    struct MotionObserver final : DataChannelObserver {
+        explicit MotionObserver(FrPeer& owner) : owner(owner) {}
+        void OnStateChange() override {}
+        void OnMessage(const DataBuffer& buffer) override { owner.receive_input(buffer, true); }
+        FrPeer& owner;
+    };
+
     void OnDataChannel(scoped_refptr<DataChannelInterface> channel) override
     {
-        if (host || data || channel->label() != "control")
+        if (host || channel->negotiated() || !channel->protocol().empty() || channel->maxPacketLifeTime())
             return box->fail("unexpected_channel");
-        attach(std::move(channel));
+        if (channel->label() == "control" && !data && channel->ordered() && !channel->maxRetransmitsOpt()) {
+            data = std::move(channel);
+            data->RegisterObserver(this);
+        } else if (channel->label() == "motion" && !motion && box->h264 && box->h264->backend.hardware &&
+                   !channel->ordered() && channel->maxRetransmitsOpt() == 0) {
+            motion = std::move(channel);
+            motion->RegisterObserver(&motion_observer);
+        } else {
+            return box->fail("unexpected_channel");
+        }
     }
     void OnStateChange() override {}
     void OnMessage(const DataBuffer& buffer) override
     {
         // Do not re-enter WebRTC from DataChannel callbacks.
-        if (box->h264 && !host && received_control && !buffer.binary && buffer.data.size() == 4) {
+        if (buffer.binary)
+            return receive_input(buffer, false);
+        if (box->h264 && !host && received_control && buffer.data.size() == 4) {
             auto& paused = box->status.paused;
             if (std::memcmp(buffer.data.data(), paused ? "play" : "hold", 4))
                 return box->fail("unexpected_playback_state");
             paused = !paused;
             return;
         }
-        if (buffer.binary || buffer.data.size() != 4 ||
+        if (buffer.data.size() != 4 ||
             std::memcmp(buffer.data.data(), host ? "ping" : "pong", 4) || received_control ||
             (!host && !sent_control))
             return box->fail("unexpected_control");
         received_control = true;
     }
+
+    // These queues and both channel observers live on the signaling thread.
+    void receive_input(const DataBuffer& buffer, bool move)
+    {
+        FrInput packet{};
+        if (!box->h264 || !box->h264->backend.hardware || !sent_control || !received_control ||
+            !buffer.binary || buffer.size() != sizeof(packet.bytes) || (move && !host))
+            return box->fail("unexpected_input");
+        std::memcpy(packet.bytes, buffer.data.data(), sizeof(packet.bytes));
+        packet.motion = move;
+        if (move) {
+            if (!incoming_move || move_sequence(packet) > move_sequence(*incoming_move))
+                incoming_move = packet;
+        } else if (inputs.size() < input_limit) {
+            inputs.push_back(packet);
+        } else {
+            box->fail("input_overflow");
+        }
+    }
+
+    bool input_ready() const
+    {
+        const auto& s = box->status;
+        return s.connection == FR_CONNECTED && s.control && s.motion && !s.error[0];
+    }
+    bool send_input(const FrInput& packet)
+    {
+        if (!input_ready())
+            return false;
+        if (packet.motion) {
+            if (host || packet.motion != 1)
+                return false;
+            outgoing_move = packet;
+            return true;
+        }
+        if (data->buffered_amount() >= input_limit * sizeof(packet.bytes) ||
+            !data->Send(DataBuffer(CopyOnWriteBuffer(packet.bytes), true))) {
+            box->fail("input_send");
+            return false;
+        }
+        return true;
+    }
+    bool pull_input(FrInput& packet)
+    {
+        if (!input_ready())
+            return false;
+        if (!inputs.empty()) {
+            packet = inputs.front();
+            inputs.pop_front();
+        } else if (incoming_move) {
+            packet = *incoming_move;
+            incoming_move.reset();
+        } else {
+            return false;
+        }
+        return true;
+    }
+
     void control()
     {
-        if (!data)
-            return;
         auto& s = box->status;
-        s.channel = data->state() == DataChannelInterface::kOpen;
-        if (!s.channel) {
-            if (sent_control)
-                s.connection = FR_DISCONNECTED;
+        const auto state = data ? data->state() : DataChannelInterface::kConnecting;
+        const auto moves = motion ? motion->state() : DataChannelInterface::kConnecting;
+        s.channel = state == DataChannelInterface::kOpen;
+        s.motion = moves == DataChannelInterface::kOpen;
+        if (state >= DataChannelInterface::kClosing || moves >= DataChannelInterface::kClosing) {
+            s.connection = FR_DISCONNECTED;
+            s.control = 0;
             return;
         }
+        if (!s.channel)
+            return;
         if (!sent_control && (!host || received_control)) {
             sent_control = data->Send(DataBuffer(host ? "pong" : "ping"));
             if (!sent_control)
@@ -469,6 +568,11 @@ struct FrPeer final : webrtc::PeerConnectionObserver, webrtc::DataChannelObserve
         s.messages_sent = data->messages_sent();
         s.messages_received = data->messages_received();
         s.control = sent_control && received_control && s.messages_sent >= 1 && s.messages_received >= 1;
+        if (outgoing_move && input_ready() && !motion->buffered_amount()) {
+            if (!motion->Send(DataBuffer(CopyOnWriteBuffer(outgoing_move->bytes), true)))
+                return box->fail("motion_send");
+            outgoing_move.reset();
+        }
     }
 
     void input(const FrSignal& event)
@@ -604,7 +708,10 @@ struct FrPeer final : webrtc::PeerConnectionObserver, webrtc::DataChannelObserve
     std::shared_ptr<Mailbox> box = std::make_shared<Mailbox>();
     scoped_refptr<PeerConnectionFactoryInterface> factory;
     scoped_refptr<Pc> pc;
-    scoped_refptr<DataChannelInterface> data;
+    MotionObserver motion_observer{*this};
+    scoped_refptr<DataChannelInterface> data, motion;
+    std::deque<FrInput> inputs;
+    std::optional<FrInput> incoming_move, outgoing_move;
     scoped_refptr<CanvasSource> source;
     scoped_refptr<RtpSenderInterface> sender;
     scoped_refptr<VideoTrackInterface> track;
@@ -614,7 +721,7 @@ struct FrPeer final : webrtc::PeerConnectionObserver, webrtc::DataChannelObserve
     uint32_t received = 0;
 };
 
-extern "C" __declspec(dllexport) const FrApi* flux_rtc_v3()
+extern "C" __declspec(dllexport) const FrApi* flux_rtc_v4()
 {
     static const FrApi api{
         [](int host, const FrH264* media) -> FrPeer* {
@@ -643,7 +750,13 @@ extern "C" __declspec(dllexport) const FrApi* flux_rtc_v3()
             });
         },
         [](FrPeer* peer, uint8_t* pixels, uint32_t* count) { return peer->pull(pixels, count); },
-        [](FrPeer* peer, FrDecoded* frame, uint32_t* count) { return peer->pull_native(*frame, *count); }
+        [](FrPeer* peer, FrDecoded* frame, uint32_t* count) { return peer->pull_native(*frame, *count); },
+        [](FrPeer* peer, const FrInput* packet) -> int {
+            return peer->signaling->BlockingCall([&] { return peer->send_input(*packet); });
+        },
+        [](FrPeer* peer, FrInput* packet) -> int {
+            return peer->signaling->BlockingCall([&] { return peer->pull_input(*packet); });
+        }
     };
     return &api;
 }

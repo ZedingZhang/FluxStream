@@ -4,6 +4,7 @@
 #include "video/readback.h"
 
 #include <d3d11_4.h>
+#include "viewer/canvas_controls.h"
 
 #include <d2d1.h>
 #include <dwmapi.h>
@@ -33,7 +34,7 @@ using Color = std::uint32_t;
 constexpr Color bar = 0x101B29, field = 0x0C1521, line = 0x273A4B;
 constexpr Color ink = 0xE4EFF8, muted = 0x94AFC2, mint = 0x5DE1C5;
 constexpr Color blue = 0x82CBFF, amber = 0xFFBC72, red = 0xFF897D;
-constexpr int header = 60, footer = 80;
+constexpr auto header = VideoRect::header, footer = VideoRect::footer;
 enum Font { title, label, value, number, detail, fontCount };
 
 struct PhaseLabel {
@@ -93,6 +94,8 @@ struct RtcPanel::Impl {
     std::unique_ptr<NativePanel> native;
     const UINT width, height;
     unsigned command = 0;
+    CanvasControls controls;
+    D2D1_RECT_F grantButton{};
     HWND window = nullptr;
     D2D1_SIZE_U bounds{};
     bool closed = false;
@@ -157,10 +160,17 @@ struct RtcPanel::Impl {
 
     ~Impl() { native.reset(); DestroyWindow(window); }
 
+    PhaseLabel phase_label(RtcPhase phase) const
+    {
+        if (phase == RtcPhase::live && status.epoch)
+            return {L"画布可控", amber, {}};
+        return describe(phase, host);
+    }
+
     void set_title() const
     {
         const auto text = std::format(L"FluxStream | {} · {}", host ? L"Host" : L"Viewer",
-                                      status.paused ? Text(L"已暂停") : describe(status.phase, host).name);
+                                      status.paused ? Text(L"已暂停") : phase_label(status.phase).name);
         check_bool(SetWindowTextW(window, text.c_str()));
     }
 
@@ -173,13 +183,24 @@ struct RtcPanel::Impl {
         auto* self = reinterpret_cast<Impl*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         if (!self)
             return DefWindowProcW(hwnd, msg, key, data);
+        if (self->gpuFps && !self->host)
+            self->controls.handle(hwnd, msg, key, data);
         switch (msg) {
         case WM_GETMINMAXINFO: {
             auto& size = reinterpret_cast<MINMAXINFO*>(data)->ptMinTrackSize;
             const UINT dpi = GetDpiForWindow(hwnd);
-            size = {MulDiv(640, dpi, 96), MulDiv(400, dpi, 96)};
+            size = {MulDiv(640, dpi, 96), MulDiv(self->gpuFps && self->host ? 480 : 400, dpi, 96)};
             return 0;
         }
+        case WM_LBUTTONDOWN:
+            if (self->host && self->gpuFps && self->status.phase == RtcPhase::live && !self->status.paused) {
+                const auto scale = 96.f / GetDpiForWindow(hwnd);
+                const auto x = GET_X_LPARAM(data) * scale, y = GET_Y_LPARAM(data) * scale;
+                const auto rect = self->grantButton;
+                if (x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom)
+                    self->command = VK_F8;
+            }
+            return 0;
         case WM_SIZE:
             // A minimized window has no drawable client rect. Keep the last size for lab snapshots.
             if (key != SIZE_MINIMIZED && LOWORD(data) && HIWORD(data))
@@ -193,7 +214,17 @@ struct RtcPanel::Impl {
             return 0;
         }
         case WM_KEYDOWN:
-            if (self->h264 && self->host && !(data & (1 << 30)) &&
+            if (self->gpuFps && self->host && self->status.phase == RtcPhase::live &&
+                !self->status.paused && key == VK_F8 && !(data & (1 << 30))) {
+                self->command = VK_F8;
+                return 0;
+            }
+            if (self->gpuFps && key == VK_F9 && !(data & (1 << 30))) {
+                if (self->command != VK_F8)
+                    self->command = VK_F9;
+                return 0;
+            }
+            if (self->h264 && self->host && self->command != VK_F8 && !(data & (1 << 30)) &&
                 (key == 'R' || key == VK_SPACE || (key >= '1' && key <= '3'))) {
                 self->command = static_cast<unsigned>(key);
                 return 0;
@@ -238,6 +269,11 @@ struct RtcPanel::Impl {
             if (!pixel || pixel->epoch || !pixel->frame)
                 throw std::runtime_error("Invalid decoded canvas marker");
             result.frame = pixel->frame;
+            if (status.epoch) {
+                const auto response = view.readback.marker(texture, strip_width).value;
+                if (response && response->epoch == static_cast<std::uint8_t>(status.epoch))
+                    result.response = response->frame;
+            }
             view.gpu.context->CopyResource(view.retained.Get(), texture);
             view.hasImage = true;
         }
@@ -289,7 +325,7 @@ struct RtcPanel::Impl {
             (!status.pair || !status.channel || !status.control || !status.frames || (!telemetry && !status.paused &&
                 (native ? !native->hasImage : pixels.empty()))))
             phase = RtcPhase::connecting;
-        const auto state = describe(phase, host);
+        const auto state = phase_label(phase);
         const bool active = phase == RtcPhase::connecting || phase == RtcPhase::live;
         const bool pair = active && status.pair;
         const bool open = active && status.channel;
@@ -324,7 +360,7 @@ struct RtcPanel::Impl {
         target.BeginDraw();
         target.Clear(ColorF(field));
         if (phase == RtcPhase::live && telemetry) {
-            const float cy = (header + bottom) * .5f;
+            const float cy = (header + bottom) * .5f - (gpuFps ? 20 : 0);
             const float margin = w * .075f;
             text(margin, w, cy - 104, gpuFps == 60 ? L"发送端  /  H.264 High 4.2" : L"发送端  /  H.264 High 4.0", title, ink);
             text(margin, w - margin, cy - 104, std::format(L"码率上限  {} Mbps", status.budget_bps / 1'000'000),
@@ -341,11 +377,21 @@ struct RtcPanel::Impl {
             metric(margin + column, L"编码完成", std::to_wstring(status.encoded), ink);
             metric(margin + column * 2, L"IDR 关键帧", std::to_wstring(status.idrs), blue);
             metric(margin + column * 3, L"转为 I420", std::to_wstring(status.readbacks), status.readbacks ? amber : mint);
-            text(margin, w, cy + 102, L"1 / 2 / 3   切换 8 / 2 / 4 Mbps      R   请求关键帧      空格   暂停或恢复", value, muted);
+            text(margin, w, cy + 84, L"1 / 2 / 3   切换 8 / 2 / 4 Mbps      R   请求关键帧      空格   暂停或恢复", value, muted);
+            if (gpuFps && !status.paused) {
+                const float y = cy + 128;
+                const Color accent = status.epoch ? amber : mint;
+                grantButton = RectF(margin, y - 17, margin + 148, y + 17);
+                target.FillRectangle(grantButton, paint(accent));
+                text(margin, margin + 148, y, status.epoch ? L"F8   撤销控制" : L"F8   允许控制", value, bar, DWRITE_TEXT_ALIGNMENT_CENTER);
+                text(margin + 168, w - margin - 92, y, status.epoch ?
+                     std::format(L"画布响应 #{}   ·   按键 {}   ·   {}", status.response, status.keys, status.dragging ? L"拖动中" : L"已松开") :
+                     L"仅允许操作测试画布", value, status.epoch ? ink : muted);
+                text(margin, w - margin, y, L"Esc   立即退出", label, muted, DWRITE_TEXT_ALIGNMENT_TRAILING);
+            }
         } else if (phase == RtcPhase::live && !status.paused) {
-            const float scale = std::min(w / width, (bottom - header) / height);
-            const float x = (w - scale * width) / 2, y = (bottom + header - scale * height) / 2;
-            target.DrawBitmap(bitmap.Get(), RectF(x, y, w - x, bottom + header - y));
+            const auto area = fit_video(w, h);
+            target.DrawBitmap(bitmap.Get(), RectF(area.left, area.top, area.right, area.bottom));
         } else {
             const float cx = w / 2, cy = (header + bottom) / 2;
             for (float x : {cx - 48, cx + 48}) {
@@ -387,7 +433,7 @@ struct RtcPanel::Impl {
                  host ? L"NVENC" : L"D3D11VA", gpuFps), value, muted);
         else
             text(179, w - 150, 30, mode, value, muted);
-        dot(w - (phase == RtcPhase::live ? 122 : phase == RtcPhase::disconnected ? 82 : 97), 30, 4, state.color);
+        dot(w - (phase == RtcPhase::live ? (status.epoch ? 98 : 122) : phase == RtcPhase::disconnected ? 82 : 97), 30, 4, state.color);
         text(w - 136, w - 22, 30, status.paused ? L"已暂停" : state.name, value, status.paused ? amber : state.color, DWRITE_TEXT_ALIGNMENT_TRAILING);
 
         box(0, bottom, w, h, bar);
@@ -398,17 +444,21 @@ struct RtcPanel::Impl {
         text(21, a - 6, h - 54, pair ? L"ICE 候选对 · host ↔ host" : L"ICE 候选对", label, muted);
         text(21, a - 6, h - 28, pair ? L"UDP  127.0.0.1" : active ? L"验证中" : L"—",
              pair ? number : value, pair ? mint : muted);
-        text(a + 20, b - 6, h - 54, L"DataChannel · control", label, muted);
+        text(a + 20, b - 6, h - 54, gpuFps ? (w < 745 ? L"control / motion" : L"DataChannel · control / motion") : L"DataChannel · control", label, muted);
         Text response = active ? L"建立中" : L"未连接";
         if (open)
             response = host ? L"已打开 · 等待 ping" : L"已打开 · 等待 pong";
         if (open && status.control)
             response = host ? L"已打开 · 已发 pong" : L"已打开 · 已收 pong";
+        if (gpuFps && phase == RtcPhase::live && !host && !status.paused)
+            response = status.epoch ? L"点击、拖动或键入" : L"等待 Host 按 F8 授权";
         text(a + 20, b - 6, h - 28, response, value, open && status.control ? mint : muted);
         text(b + 20, c - 6, h - 54, host ? L"提交帧数" : L"接收帧数", label, muted);
         text(b + 20, c - 6, h - 28, std::to_wstring(status.frames), number, ink);
-        text(c + 20, w - 6, h - 54, host ? L"首次提交" : L"首帧到达", label, muted);
-        text(c + 20, w - 6, h - 28, status.frames ? std::format(L"{} ms", status.first_ms) : L"—", number, ink);
+        const bool timing = !host && status.epoch;
+        text(c + 20, w - 6, h - 54, timing ? L"最近响应" : host ? L"首次提交" : L"首帧到达", label, muted);
+        const auto ms = timing ? status.latency_ms : status.first_ms;
+        text(c + 20, w - 6, h - 28, ms ? std::format(L"{} ms", ms) : L"—", number, ink);
         return target.EndDraw();
     }
 };
@@ -445,6 +495,8 @@ RtcPanel::Presentation RtcPanel::present_native(ID3D11Texture2D* texture)
     return result;
 }
 
+ViewerInput& RtcPanel::input() { return impl_->controls.input; }
+
 unsigned RtcPanel::take_key() { return std::exchange(impl_->command, 0); }
 
 void RtcPanel::image(const std::uint8_t* bgra)
@@ -457,9 +509,11 @@ void RtcPanel::image(const std::uint8_t* bgra)
 
 void RtcPanel::update(const RtcStatus& status)
 {
+    impl_->controls.release_if_idle(impl_->window);
     if (impl_->status == status)
         return;
-    const bool changed = impl_->status.phase != status.phase || impl_->status.paused != status.paused;
+    const bool changed = impl_->status.phase != status.phase || impl_->status.paused != status.paused ||
+                         impl_->status.epoch != status.epoch;
     impl_->status = status;
     if (changed)
         impl_->set_title();

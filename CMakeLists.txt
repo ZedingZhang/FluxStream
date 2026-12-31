@@ -64,6 +64,11 @@ foreach(role IN ITEMS Host Viewer)
 endforeach()
 
 if(BUILD_TESTING)
+    add_executable(input_tests tests/input.cpp src/session/input.cpp)
+    target_include_directories(input_tests PRIVATE src)
+    foreach(test IN ITEMS input coordinate focus stale_event)
+        add_test(NAME ${test} COMMAND input_tests ${test})
+    endforeach()
     add_executable(core_tests tests/core.cpp)
     target_include_directories(core_tests PRIVATE src)
     foreach(test IN ITEMS clock frame_id scheduler annex_b)
@@ -98,6 +103,8 @@ if(BUILD_TESTING)
     endif()
     find_program(PWSH_EXECUTABLE pwsh)
     if(PWSH_EXECUTABLE)
+        add_test(NAME input_metrics COMMAND "${PWSH_EXECUTABLE}" -NoProfile -File
+                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/input_metrics.ps1")
         add_test(NAME rtc_gpu_metrics COMMAND "${PWSH_EXECUTABLE}" -NoProfile -File
                  "${CMAKE_CURRENT_SOURCE_DIR}/tests/rtc_gpu.ps1")
         add_test(NAME qp_decision COMMAND "${PWSH_EXECUTABLE}" -NoProfile -File

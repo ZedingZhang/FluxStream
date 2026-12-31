@@ -8,13 +8,15 @@ struct IDXGISurface;
 
 namespace flux {
 
+struct CanvasInput;
+
 class Canvas {
 public:
     Canvas();
     ~Canvas();
 
     void render(IDXGISurface* surface, std::uint32_t frameId, std::uint8_t epoch,
-                std::uint32_t seed, bool drawMarker = true);
+                std::uint32_t seed, bool drawMarker = true, const CanvasInput* input = nullptr);
     void reset();
 
 private:

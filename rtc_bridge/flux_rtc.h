@@ -83,7 +83,15 @@ typedef struct FrStatus {
     // Latest ICE RTT, nonnegative loss and cumulative retransmits sent
     // (Host) or received (Viewer). Missing optional values default to zero.
     uint64_t rtt_us, packets_lost, retransmitted_packets;
+    int motion; // Unordered zero-retransmit channel open (GPU sessions).
 } FrStatus;
+
+// Only bytes go over SCTP. motion selects the channel locally. The little-
+// endian sequence at bytes 8..11 increases throughout the peer's lifetime.
+typedef struct FrInput {
+    uint8_t bytes[32];
+    int motion;
+} FrInput;
 
 typedef struct FrApi {
     FrPeer* (*create)(int host, const FrH264* h264);
@@ -98,6 +106,10 @@ typedef struct FrApi {
     // Returns 1 for a new leased BGRA frame, 0 if empty or -1 on error.
     // The current lease is valid until the next pull_native or destroy.
     int (*pull_native)(FrPeer*, FrDecoded*, uint32_t* received);
+    // 1 on acceptance, 0 on failure. poll flushes the newest pending move.
+    int (*send_input)(FrPeer*, const FrInput*);
+    // Returns 1 for one message (reliable first), 0 if none is available.
+    int (*pull_input)(FrPeer*, FrInput*);
 } FrApi;
 
 typedef const FrApi* (*FrEntry)(void);

@@ -1,5 +1,6 @@
 #include "canvas.h"
 #include "capture/frame_id.h"
+#include "session/input.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -57,7 +58,7 @@ struct Frame {
 };
 
 // The row index is independent of render cadence, skipped frames and device resets.
-Frame make_frame(std::uint32_t frame, std::uint8_t epoch, std::uint32_t seed)
+Frame make_frame(std::uint32_t frame, std::uint8_t epoch, std::uint32_t seed, int scroll = 0)
 {
     Frame data{};
     data.id = std::format(L"{:010}", frame);
@@ -66,7 +67,7 @@ Frame make_frame(std::uint32_t frame, std::uint8_t epoch, std::uint32_t seed)
     data.scroll = frame % 30;
     data.angle = static_cast<float>((frame % 360 + seed % 360) % 360) * 0.01745329252f;
     for (unsigned i = 0; i < data.rows.size(); ++i) {
-        const unsigned index = frame / 30 + i;
+        const unsigned index = static_cast<unsigned>(std::max(0, int(frame / 30) + scroll)) + i;
         unsigned sample = (seed + index + 1) * 0x9e3779b9u;
         sample ^= sample >> 16;
         const int delta = static_cast<int>(sample % 51) - 25;
@@ -307,6 +308,34 @@ struct Canvas::Impl {
         target->PopAxisAlignedClip();
     }
 
+    void interaction(const CanvasInput& view)
+    {
+        const auto color = view.clicks % 2 ? orange : mint;
+        const auto point = [](Point p) { return Point2F(p.x / 1.5f, p.y / 1.5f); };
+        if (view.clicks) {
+            const auto from = point(view.anchor), to = point(view.end);
+            target->DrawLine(from, to, paint(color), 3);
+            target->FillEllipse(D2D1::Ellipse(from, 6, 6), paint(color));
+            target->DrawEllipse(D2D1::Ellipse(to, 12, 12), paint(color), 3);
+        }
+        const auto cursor = point(view.cursor);
+        target->DrawEllipse(D2D1::Ellipse(cursor, 9, 9), paint(bar), 5);
+        target->DrawEllipse(D2D1::Ellipse(cursor, 9, 9), paint(view.dragging ? orange : mint), 2);
+        target->FillEllipse(D2D1::Ellipse(cursor, 2, 2), paint(ink));
+
+        box(370, 18, 310, 40, panel);
+        box(370, 18, 9, 40, color);
+        text(396, 38, L"画布响应", title, color);
+        text(490, 39, std::format(L"#{:06}", view.response), counter, ink);
+        box(0, 661, 1280, 59, bar);
+        text(28, 690, std::format(L"X {:04}   Y {:04}", view.cursor.x, view.cursor.y), editor, mint);
+        text(242, 690, view.dragging ? L"拖动中" : L"点击 / 拖动 / 滚轮", title, muted);
+        box(442, 670, 1, 40, divider);
+        text(466, 690, L"键入", title, muted);
+        text(530, 690, view.text.empty() ? L"在 Viewer 输入文字" : Text(view.text),
+             view.text.empty() ? title : counter, view.text.empty() ? muted : ink);
+    }
+
     void labels(const Frame& frame)
     {
         box(0, 0, 1280, 72, bar);
@@ -354,10 +383,10 @@ void Canvas::reset()
 }
 
 void Canvas::render(IDXGISurface* surface, std::uint32_t frameId, std::uint8_t epoch,
-                    std::uint32_t seed, bool drawMarker)
+                    std::uint32_t seed, bool drawMarker, const CanvasInput* input)
 {
     impl_->bind(surface);
-    const auto frame = make_frame(frameId, epoch, seed);
+    const auto frame = make_frame(frameId, epoch, seed, input ? input->scroll : 0);
     auto* target = impl_->target.Get();
     const auto size = target->GetPixelSize();
     const float scale = (std::min)(size.width / 1280.0f, size.height / 720.0f);
@@ -370,6 +399,8 @@ void Canvas::render(IDXGISurface* surface, std::uint32_t frameId, std::uint8_t e
     impl_->drawing(frame.angle);
     impl_->inspect(frame);
     impl_->labels(frame);
+    if (input && input->epoch)
+        impl_->interaction(*input);
 
     // The capture reader samples this strip in physical pixels, even with letterboxing.
     target->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -378,6 +409,12 @@ void Canvas::render(IDXGISurface* surface, std::uint32_t frameId, std::uint8_t e
     for (unsigned bit = 0; drawMarker && bit < marker_bits; ++bit) {
         impl_->box(static_cast<float>(bit * cell_width), 0, cell_width, strip_height,
                    ((marker >> bit) & 1u) ? 0xFFFFFF : 0x000000);
+    }
+    if (drawMarker && input && input->epoch) {
+        const auto response = encode_marker(input->response, static_cast<std::uint8_t>(input->epoch));
+        for (unsigned bit = 0; bit < marker_bits; ++bit)
+            impl_->box(static_cast<float>(strip_width + bit * cell_width), 0, cell_width, strip_height,
+                       ((response >> bit) & 1u) ? 0xFFFFFF : 0x000000);
     }
     const auto result = target->EndDraw();
     if (FAILED(result)) {

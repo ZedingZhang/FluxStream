@@ -79,7 +79,7 @@ bool pump()
 // WGC can omit or repeat a draw, so the draw counter alone cannot identify
 // the picture returned by acquire().
 void run(const Device& gpu, unsigned fps, std::stop_token stop, LocalVideo* local,
-         const RtcCaptureCallback& onFrame)
+         const CanvasSnapshot& snapshot, const RtcCaptureCallback& onFrame)
 {
     if (!WindowCapture::supported())
         throw std::runtime_error("Windows Graphics Capture is unavailable");
@@ -93,7 +93,8 @@ void run(const Device& gpu, unsigned fps, std::stop_token stop, LocalVideo* loca
     std::array<Stamp, 128> draws{};
     std::uint32_t frame = 0, firstExpected = 1;
     const auto draw = [&] {
-        canvas.render(input.surface(), ++frame, 0, seed);
+        const auto view = snapshot ? snapshot() : CanvasInput{};
+        canvas.render(input.surface(), ++frame, 0, seed, true, view.epoch ? &view : nullptr);
         draws[frame % draws.size()] = {frame, now_us()};
         input.present();
     };
@@ -155,14 +156,14 @@ void run(const Device& gpu, unsigned fps, std::stop_token stop, LocalVideo* loca
 } // namespace
 
 void run_rtc_capture(const Device& gpu, unsigned fps, std::stop_token stop,
-                     const RtcCaptureCallback& onFrame)
+                     const CanvasSnapshot& snapshot, const RtcCaptureCallback& onFrame)
 {
-    run(gpu, fps, stop, nullptr, onFrame);
+    run(gpu, fps, stop, nullptr, snapshot, onFrame);
 }
 
 void run_local_capture(const Device& gpu, LocalVideo& local)
 {
-    run(gpu, local.fps, {}, &local,
+    run(gpu, local.fps, {}, &local, {},
         [&](ID3D11Texture2D* texture, std::uint32_t content, Micros source, Micros wgc, Micros received) {
             local.capture(texture, content, source, wgc, received);
         });

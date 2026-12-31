@@ -17,7 +17,7 @@ public:
         frames_.exceptions(std::ios::failbit | std::ios::badbit);
         frames_.open(directory / "viewer.csv");
         frames_ << "pixel_frame,pixel_epoch,rtp,received_us,decoded_us,converted_us,sink_us,pull_us,"
-                   "draw_us,present_us,returned_us,slice,array_size\n";
+                   "draw_us,present_us,returned_us,slice,array_size,pixel_response\n";
         stats_.exceptions(std::ios::failbit | std::ios::badbit);
         stats_.open(directory / "stats.csv");
         stats_ << "time_us,jitter_buffer_delay_us,jitter_emitted,processing_delay_us,frames_dropped,"
@@ -37,9 +37,9 @@ public:
     void frame(const FrDecoded& frame, Micros pull, RtcPanel::Presentation shown)
     {
         if (frames_.is_open())
-            frames_ << std::format("{},0,{},{},{},{},{},{},{},{},{},{},{}\n", shown.frame, frame.rtp,
+            frames_ << std::format("{},0,{},{},{},{},{},{},{},{},{},{},{},{}\n", shown.frame, frame.rtp,
                 frame.received_us, frame.decoded_us, frame.converted_us, frame.sink_us, pull, shown.draw,
-                shown.present, shown.returned, frame.slice, frame.array_size);
+                shown.present, shown.returned, frame.slice, frame.array_size, shown.response);
     }
 
 private:

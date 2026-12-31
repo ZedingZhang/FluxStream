@@ -2,6 +2,7 @@
 
 #include "capture/device.h"
 #include "capture/timing.h"
+#include "session/input.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -18,6 +19,8 @@ struct RtcStatus {
     unsigned frames = 0, first_ms = 0;
     unsigned budget_bps = 0, applied_bps = 0, idrs = 0, encoded = 0, readbacks = 0;
     bool paused = false;
+    unsigned epoch = 0, response = 0, keys = 0, latency_ms = 0;
+    bool dragging = false;
     std::wstring reason;
 
     bool operator==(const RtcStatus&) const = default;
@@ -28,7 +31,7 @@ class RtcPanel {
 public:
     struct Presentation {
         Micros draw = 0, present = 0, returned = 0;
-        unsigned frame = 0;
+        unsigned frame = 0, response = 0;
     };
     RtcPanel(bool host, bool h264, unsigned gpuFps);
     ~RtcPanel();
@@ -37,6 +40,7 @@ public:
     const Device* native_device() const;
     Presentation present_native(ID3D11Texture2D* texture);
     unsigned take_key();
+    ViewerInput& input();
     void image(const std::uint8_t* bgra); // Copies the selected mode's tightly packed top-down BGRA frame.
     void update(const RtcStatus& status);
     void snapshot(const std::filesystem::path& file);

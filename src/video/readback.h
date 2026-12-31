@@ -11,7 +11,7 @@ namespace flux {
 class Readback {
 public:
     explicit Readback(const Device& gpu);
-    MarkerSample marker(ID3D11Texture2D* frame);
+    MarkerSample marker(ID3D11Texture2D* frame, unsigned left = 0);
     void save_preview(IDXGISurface* surface, const std::filesystem::path& path);
 
 private:

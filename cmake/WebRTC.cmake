@@ -5,9 +5,11 @@ add_library(flux_session STATIC
     apps/rtc_h264.cpp
     src/video/color.cpp
     src/video/nvenc.cpp
+    apps/rtc_input.cpp
     apps/rtc_panel.cpp
     apps/rtc_session.cpp
     apps/host/canvas.cpp
+    src/session/input.cpp
     src/session/signaling.cpp)
 target_include_directories(flux_session PUBLIC apps PRIVATE rtc_bridge "${nv_dir}")
 target_link_libraries(flux_session PUBLIC flux_desktop PRIVATE ole32)

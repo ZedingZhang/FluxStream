@@ -1,6 +1,6 @@
 # WebRTC 原生适配层
 
-**W06 已用原生纹理在两端接入 NVENC 和 D3D11VA。** 使用 `--rtc-gpu demo 60` 或 `--rtc-gpu demo 30` 运行[硬件视频回环](../docs/week-06.md)。两端使用 `--rtc-h264 demo` 可运行 [W05 的 1080p30 软件解码版本](../docs/week-05.md)。`--rtc` 保留 [W04 的 720p30 VP8 回环](../docs/week-04.md)。
+**W07 在 [NVENC 和 D3D11VA 硬件视频回环](../docs/week-06.md)上增加了测试画布交互。** 两端使用 `--rtc-gpu demo 60` 或 `--rtc-gpu demo 30`，连接后默认只读，由 Host 授权。两端使用 `--rtc-h264 demo` 可运行 [W05 的 1080p30 软件解码版本](../docs/week-05.md)。`--rtc` 保留 [W04 的 720p30 VP8 回环](../docs/week-04.md)。
 
 ## 构建并验证
 
@@ -9,7 +9,8 @@
 ```powershell
 cmake --preset win-release -DFLUXSTREAM_RTC=ON
 cmake --build --preset win-release
-ctest --preset win-release -R "native_frame|h264|rate_change|keyframe" --no-tests=error
+ctest --preset win-release -R "native_frame|h264|rate_change|keyframe|input|coordinate|focus|stale_event" --no-tests=error
+pwsh -NoProfile -File tools/lab.ps1 -Case rtc-interaction
 pwsh -NoProfile -File tools/lab.ps1 -Case rtc-gpu
 pwsh -NoProfile -File tools/lab.ps1 -Case rate-step
 pwsh -NoProfile -File tools/lab.ps1 -Case rtc-smoke
@@ -30,12 +31,18 @@ pwsh -NoProfile -File tools/lab.ps1 -Case rtc-smoke
 
 ## 调用约定
 
-[flux_rtc.h](flux_rtc.h) 定义唯一导出入口 `flux_rtc_v3`，通过函数表创建和销毁不透明对象。MSVC 应用仅在 `--rtc`、`--rtc-h264` 和 `--rtc-gpu` 模式加载 DLL。请一起更新两个 exe 和 DLL。每个进程一个会话，UI 线程负责轮询和信令。Host 的单独送帧线程先于 PeerConnection 停止。适配层在 WebRTC 信令线程上注销观察者、移除接收端、关闭连接并释放工厂，最后停止信令线程和网络线程。异步 SDP 和统计回调只持有共享消息队列及状态。
+[flux_rtc.h](flux_rtc.h) 定义唯一导出入口 `flux_rtc_v4`，通过函数表创建和销毁不透明对象。MSVC 应用仅在 `--rtc`、`--rtc-h264` 和 `--rtc-gpu` 模式加载 DLL。请一起更新两个 exe 和 DLL。每个进程一个会话，UI 线程负责轮询和信令。Host 的单独送帧线程先于 PeerConnection 停止。适配层在 WebRTC 信令线程上注销观察者、移除接收端、关闭连接并释放工厂，最后停止信令线程和网络线程。异步 SDP 和统计回调只持有共享消息队列及状态。
 
 - VP8 源按行传入紧密排列的 BGRA。H.264 源用 `push_native` 交接 NV12 纹理槽，应用持有 D3D11 对象。原生帧的最后一个引用在任意线程调用 `release`，归还前禁止覆盖。应用先停止送帧再销毁连接，等待编解码队列退出后才释放回调上下文。
 - 编码队列调用 `FrH264::encode`。访问单元的内存由应用持有，适配层验证 SPS、PPS 和切片并在下次编码前复制。软件接收端把解码结果写入适配层分配的 I420 平面。异常在回调内转换成状态码。
 - 硬件接收端的 `decode_native` 将解码器的 NV12 数组切片转换至独立的 BGRA 槽，`kNative` 帧带着纹理、槽号和计时记录进入 VideoSink。接收线程只保留最新帧并唤醒 UI。`pull_native` 返回的纹理有效至下次拉取或销毁连接。UI 在此之前复制到本地 GPU 纹理供窗口重绘，最后一个引用调用 `release_native`。硬件模式遇到隐式 I420 转换或缩放即报错。
 - 1080p30 和 1080p60 分别使用 High Level 4.0 和 4.2，均为 `packetization-mode=1`。`SetRates` 分配与应用上限取较小值。暂停时停止提交 NVENC 并通过控制通道发送 `hold`，恢复时发送 `play` 并强制 IDR。显式请求经发送器 `GenerateKeyFrame` 到达编码器。
+
+### 画布输入
+
+仅 `--rtc-gpu` 启用二进制输入。Host 创建两个 DataChannel，Viewer 校验标签、有序性和重传参数。`control` 可靠有序，沿用文本 `ping` / `pong` 握手和暂停、恢复指令。`motion` 无序，`maxRetransmits=0`，仅传 Viewer 发出的绝对位置。两个通道均已打开且握手完成后，应用通过 `send_input` 和 `pull_input` 交换固定 32 字节的消息。`FrInput.motion` 在本地标识通道。授权、布局和跨通道序号检查由应用执行。
+
+控制消息优先交付。接收队列最多 256 条，发送积压达到 8 KiB 时停止接受新的控制消息。控制队列溢出或发送失败会终止会话。移动消息在两端各保留一个待处理位置，发送侧在 `poll` 时等通道缓冲清空再发送，接收侧以第 8～11 字节的小端序号（从 0 计）保留最新位置。任一已建立的通道关闭，适配层即报告断开。
 
 ## 重跑 W01 独立小目标
 

@@ -1,6 +1,7 @@
 #include "rtc_session.h"
 #include "rtc_panel.h"
 #include "rtc_h264.h"
+#include "rtc_input.h"
 #include "rtc_trace.h"
 #include "video/color.h"
 #include "flux_rtc.h"
@@ -39,7 +40,7 @@ const FrApi& bridge()
         LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!library)
         throw BridgeFailure{"rtc_bridge_unavailable"};
-    const auto entry = std::bit_cast<FrEntry>(GetProcAddress(library, "flux_rtc_v3"));
+    const auto entry = std::bit_cast<FrEntry>(GetProcAddress(library, "flux_rtc_v4"));
     if (!entry)
         throw BridgeFailure{"rtc_bridge_version"};
     return *entry();
@@ -93,8 +94,8 @@ struct TestSource {
 // source on its own thread and exchange only the newest preview with the UI.
 class HostFeed {
 public:
-    HostFeed(const FrApi& api, FrPeer* peer, RtcH264* media, RtcCapture capture, unsigned fps)
-        : latest(media ? 0 : stride * height), worker([this, &api, peer, media, capture, fps](std::stop_token stop) {
+    HostFeed(const FrApi& api, FrPeer* peer, RtcH264* media, RtcCapture capture, unsigned fps, RtcInput& input)
+        : latest(media ? 0 : stride * height), worker([this, &api, peer, media, capture, fps, &input](std::stop_token stop) {
             try {
                 winrt::init_apartment(winrt::apartment_type::multi_threaded);
                 if (capture) {
@@ -103,8 +104,8 @@ public:
                     auto device = media->device();
                     device.reads = std::make_shared<ReadTotals>();
                     ColorConverter converter(device, FR_WIDTH, FR_HEIGHT, fps);
-                    capture(device, fps, stop, [&](ID3D11Texture2D* image, unsigned content,
-                                                   Micros draw, Micros wgc, Micros received) {
+                    capture(device, fps, stop, [&] { return input.snapshot(); },
+                        [&](ID3D11Texture2D* image, unsigned content, Micros draw, Micros wgc, Micros received) {
                         if (media->submit(api, peer, converter.convert(image), content, {draw, wgc, received})) {
                             std::lock_guard lock(mutex);
                             if (!first)
@@ -233,10 +234,10 @@ struct Report {
         }
         if (hardware) {
             out << std::format(
-                "\"format\":\"{}\",\"cpu_frame_bytes\":{},\"markers\":{},\"marker_bytes\":{},\"presented\":{},"
+                "\"motion_open\":{},\"format\":\"{}\",\"cpu_frame_bytes\":{},\"markers\":{},\"marker_bytes\":{},\"presented\":{},"
                 "\"jitter_buffer_delay_us\":{},\"jitter_emitted\":{},\"processing_delay_us\":{},"
                 "\"frames_dropped\":{},\"rtt_us\":{},\"packets_lost\":{},\"retransmitted_packets\":{},",
-                stats.implementation_verified ? (host ? "NV12" : "AV_PIX_FMT_D3D11") : "unknown",
+                bool(stats.motion), stats.implementation_verified ? (host ? "NV12" : "AV_PIX_FMT_D3D11") : "unknown",
                 reads.frameBytes, reads.markers, reads.markerBytes, presented,
                 stats.jitter_buffer_delay_us, stats.jitter_emitted, stats.processing_delay_us,
                 stats.frames_dropped, stats.rtt_us, stats.packets_lost, stats.retransmitted_packets);
@@ -258,7 +259,7 @@ struct Report {
 class Session {
 public:
     Session(Report& report, RtcPanel& panel, std::wstring_view name)
-        : r(report), panel(panel), pipe(name, r.host),
+        : r(report), panel(panel), input(r.host, panel.input()), pipe(name, r.host),
           state(r.host, r.host ? static_cast<std::uint64_t>(r.start) : 0),
           api(bridge()), peer(nullptr, api.destroy),
           pixels(!r.h264 ? stride * height : r.host || r.hardware ? 0 : FR_WIDTH * FR_HEIGHT * 4)
@@ -273,6 +274,25 @@ public:
     }
 
     const char* run()
+    {
+        if (r.hardware)
+            input.open(r.directory);
+        const char* reason;
+        try {
+            reason = stream();
+        } catch (...) {
+            // A broken pipe can unwind the loop without a close message.
+            if (r.hardware)
+                input.close();
+            throw;
+        }
+        if (r.hardware)
+            input.close();
+        return reason;
+    }
+
+private:
+    const char* stream()
     {
         while (!pipe.connected()) {
             if (!panel.pump())
@@ -352,7 +372,7 @@ public:
             if (current.connection == FR_CONNECTED && !r.connected) {
                 r.connected = now_us() - r.start;
                 if (r.host)
-                    source.emplace(api, peer.get(), media ? &*media : nullptr, r.capture, r.fps);
+                    source.emplace(api, peer.get(), media ? &*media : nullptr, r.capture, r.fps, input);
             }
             FrDecoded native{};
             Micros pulledAt = 0;
@@ -403,9 +423,13 @@ public:
                 current.codec_frames && current.idrs : current.vp8;
             const bool live = current.connection == FR_CONNECTED && status.pair &&
                 codec && current.dtls && current.frames && current.bytes &&
-                status.channel && status.control && (r.marker || (r.h264 && r.host) || native.texture) &&
+                status.channel && status.control && (!r.hardware || current.motion) &&
+                (r.marker || (r.h264 && r.host) || native.texture) &&
                 (!awaitingResume || status.paused);
             status.phase = live ? RtcPhase::live : RtcPhase::connecting;
+            const auto command = panel.take_key();
+            if (r.hardware && !input.poll(api, peer.get(), status, command))
+                return "input_protocol";
             panel.update(status);
             if (r.hardware && !r.host) {
                 trace.stats(now, current);
@@ -415,6 +439,7 @@ public:
                         r.marker = shown.frame;
                         ++r.presented;
                         trace.frame(native, pulledAt, shown);
+                        input.presented(shown);
                     }
                 }
             }
@@ -426,8 +451,9 @@ public:
                     commands << "time_us,event,budget_bps\n" << now_us() << ",start," << budget << std::endl;
                 }
             }
-            const auto command = panel.take_key();
-            if (live && command && !control(command))
+            if (live && command == VK_F9 && r.snapshot)
+                panel.snapshot(r.file("-interaction.png"));
+            if (live && command && command != VK_F8 && command != VK_F9 && !control(command))
                 return "encoder_control_failed";
             // Keep first-frame timing independent of the later diagnostic PNG.
             if (live && r.verified && !readyWritten && !r.directory.empty() && (!r.snapshot || r.frames >= 30)) {
@@ -444,7 +470,7 @@ public:
             }
             if (!r.verified && now - start >= 12'000'000) {
                 if (!r.connected) return "ice_timeout";
-                if (!status.control) return "control_timeout";
+                if (!status.control || (r.hardware && !current.motion)) return "control_timeout";
                 if (!r.first || (!(r.h264 && r.host) && !r.marker)) return "video_timeout";
                 if (r.h264 && !current.implementation_verified) return "codec_implementation";
                 return "stats_timeout";
@@ -458,7 +484,6 @@ public:
         return "local_close";
     }
 
-private:
     bool control(unsigned command)
     {
         const auto now = now_us();
@@ -531,6 +556,7 @@ private:
 
     Report& r;
     RtcPanel& panel;
+    RtcInput input;
     SignalPipe pipe;
     SignalState state;
     const FrApi& api;
@@ -573,6 +599,8 @@ const wchar_t* describe(std::string_view code)
         return L"会话名仅支持英文字母、数字、短横线和下划线";
     if (code == "ice_timeout" || code == "ice_failed" || code == "loopback_gathering_empty")
         return L"无法建立本机 UDP 回环连接";
+    if (code == "input_protocol")
+        return L"画布控制通道异常，会话已停止";
     if (code == "control_timeout")
         return L"控制通道未在规定时间内应答";
     if (code == "video_timeout" || code == "video_stalled")

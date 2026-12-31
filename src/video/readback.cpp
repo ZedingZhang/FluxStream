@@ -28,9 +28,9 @@ ComPtr<ID3D11Texture2D> staging(const Device& gpu, UINT width, UINT height)
 
 Readback::Readback(const Device& gpu) : gpu_(gpu), strip_(staging(gpu, strip_width, strip_height)) {}
 
-MarkerSample Readback::marker(ID3D11Texture2D* frame)
+MarkerSample Readback::marker(ID3D11Texture2D* frame, unsigned left)
 {
-    const D3D11_BOX box{0, 0, 0, strip_width, strip_height, 1};
+    const D3D11_BOX box{left, 0, 0, left + strip_width, strip_height, 1};
     gpu_.context->CopySubresourceRegion(strip_.Get(), 0, 0, 0, 0, frame, 0, &box);
     const MappedRead mapped(gpu_, strip_.Get(), ReadArea::Marker);
     return sample_marker(static_cast<const BYTE*>(mapped.view.pData), mapped.view.RowPitch);

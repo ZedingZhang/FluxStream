@@ -26,7 +26,7 @@
 
 ## 当前条件与目标
 
-仓库已实现 Host 自绘画布、WGC 采集、独立预览、NVENC 硬编码、固定选区画质对照和 Viewer 的 D3D11VA 硬解显示。第 4 周打通 VP8 回环，第 5 周在 WebRTC 接入 NVENC，第 6 周用 D3D11VA 硬解并实测 1080p30 和 1080p60。构建命令见[项目首页](../README.md)，测量口径与结果见[第 1 周采集](week-01.md)、[第 2 周编码](week-02.md)、[第 3 周双进程视频](week-03.md)、[第 4 周 WebRTC 回环](week-04.md)、[第 5 周码率控制](week-05.md)和[第 6 周硬解与延迟](week-06.md)。
+仓库已实现 Host 自绘画布、WGC 采集、独立预览、NVENC 硬编码、固定选区画质对照和 Viewer 的 D3D11VA 硬解显示。第 4 周打通 VP8 回环，第 5 周在 WebRTC 接入 NVENC，第 6 周用 D3D11VA 硬解并实测 1080p30 和 1080p60，第 7 周实现授权后的画布交互。构建命令见[项目首页](../README.md)，测量口径与结果见[第 1 周采集](week-01.md)、[第 2 周编码](week-02.md)、[第 3 周双进程视频](week-03.md)、[第 4 周 WebRTC 回环](week-04.md)、[第 5 周码率控制](week-05.md)、[第 6 周硬解与延迟](week-06.md)和[第 7 周画布交互](week-07.md)。
 
 首版针对单台 Windows 11 电脑和支持 H.264 硬件编解码的 NVIDIA 显卡。先实现 Win32 测试窗口，设置界面、系统音频和双机功能后置。
 
@@ -37,7 +37,7 @@
 | 画质 | 1080p30、2 Mbps，相同实际码率下比最强可部署非 AI 基线的 OCR 字符错误率相对改善 ≥10%，背景 SSIM 降幅 ≤0.01 |
 | AI | 计入同卡竞争后视频延迟 p95 增量目标 ≤3 ms。模型超时、加载失败或结果过期仍有画面 |
 
-视频目标已有一次同机基准，操作、画质与 AI 目标待验证。若没有达到，交付真实数据和原因分析，明确区分“功能完成”和“性能达标”。实际屏幕发光、跨主机局域网和公网表现不在这些数字的定义内。
+视频与操作延迟已有同机基准，画质与 AI 目标待验证。若没有达到，交付真实数据和原因分析，明确区分“功能完成”和“性能达标”。实际屏幕发光、跨主机局域网和公网表现不在这些数字的定义内。
 
 ## 开发范围和目录
 
@@ -56,7 +56,7 @@ FluxStream/
 
 ## 快速验证约定
 
-以下命令在已启用 MSVC x64 的项目根目录 PowerShell 中运行。当前 lab 脚本支持 doctor、capture、encoder-probe、qp-check、local-video、rtc-smoke、rate-step 和 rtc-gpu。第 7 周起的场景随相应功能逐步实现。
+以下命令在已启用 MSVC x64 的项目根目录 PowerShell 中运行。当前 lab 脚本支持 doctor、capture、encoder-probe、qp-check、local-video、rtc-smoke、rate-step、rtc-gpu 和 rtc-interaction。第 8 周起的场景随相应功能逐步实现。
 
 ```powershell
 cmake --preset win-release
@@ -71,9 +71,10 @@ pwsh -File tools/lab.ps1 -Case local-video
 pwsh -File tools/lab.ps1 -Case rtc-smoke
 pwsh -File tools/lab.ps1 -Case rate-step
 pwsh -File tools/lab.ps1 -Case rtc-gpu
+pwsh -File tools/lab.ps1 -Case rtc-interaction
 ```
 
-验证脚本负责启动与关闭测试程序，限制运行时长，将日志和结果保存到 `runs/<run_id>/`。local-video、rtc-smoke、rate-step 和 rtc-gpu 场景会启动 Host 和 Viewer 两个独立进程。每周工作结束时保存能运行的版本、环境清单和一次基准。单元测试可以在无桌面环境运行，WGC 与呈现测试需要交互式桌面。
+验证脚本负责启动与关闭测试程序，限制运行时长，将日志和结果保存到 `runs/<run_id>/`。local-video、rtc-smoke、rate-step、rtc-gpu 和 rtc-interaction 场景会启动 Host 和 Viewer 两个独立进程。每周工作结束时保存能运行的版本、环境清单和一次基准。单元测试可以在无桌面环境运行，WGC 与呈现测试需要交互式桌面。
 
 ## 阶段 1 · W01 · 可重复的采集源
 
@@ -226,11 +227,13 @@ W06 完成 [D3D11VA 接入与双模式对照](week-06.md)。四组各测 30 秒�
 
 ### 自动验证
 
-- [ ] `ctest --preset win-release -R "input|coordinate|focus|stale_event" --no-tests=error` 覆盖黑边、DPI、点击和移动乱序、重放与失焦。
+- [x] `ctest --preset win-release -R "input|coordinate|focus|stale_event" --no-tests=error` 覆盖黑边、DPI、点击和移动乱序、重放与失焦。
 
 ### 自动化场景验收
 
-- [ ] `pwsh -File tools/lab.ps1 -Case rtc-interaction` 验证执行无重复、无未释放按键，输出执行数、画面响应数、超时数和输入 p50 / p95。
+- [x] `pwsh -File tools/lab.ps1 -Case rtc-interaction` 验证执行无重复、无未释放按键，输出执行数、画面响应数、超时数和输入 p50 / p95。
+
+W07 完成[授权交互和 200 次操作回放](week-07.md)。1080p60 同机实测执行 200 次、视频可见响应 200 次，重复和超时均为 0。输入到首次响应帧提交的 p50 为 29.591 ms，p95 为 39.423 ms。模拟失焦、撤权和按住 Shift 与左键断开后，按键和按钮计数均归零。
 
 ### 人工验收
 
