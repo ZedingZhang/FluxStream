@@ -17,11 +17,13 @@ unsigned decoder_slice(const D3D11_TEXTURE2D_DESC& desc, std::uintptr_t index,
 // and consume the returned BGRA texture on the immediate-context thread.
 class HardwareDecoder {
 public:
-    HardwareDecoder(const Device& gpu, unsigned width, unsigned height);
+    HardwareDecoder(const Device& gpu, unsigned width, unsigned height, unsigned fps = 30);
     ~HardwareDecoder();
 
-    // Owned by the decoder and reused on the next decode.
-    ID3D11Texture2D* decode(std::span<const std::uint8_t> annexB, std::int64_t pts, bool idr);
+    // Each destination is reused only on the next decode into that slot.
+    static constexpr unsigned output_slots = 4;
+    ID3D11Texture2D* decode(std::span<const std::uint8_t> annexB, std::int64_t pts, bool idr,
+                           unsigned slot = 0);
     unsigned slice() const;
     unsigned array_size() const;
     Micros decoded_us() const;

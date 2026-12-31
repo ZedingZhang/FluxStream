@@ -6,16 +6,13 @@
 
 namespace flux {
 
-RtcH264::RtcH264(RtcDecoderFactory createDecoder, const std::filesystem::path& directory)
+RtcH264::RtcH264(const std::filesystem::path& directory, unsigned fps, bool hardware)
+    : fps_(fps), hardware_(hardware)
 {
-    if (createDecoder) {
-        decoder_ = createDecoder();
-        return;
-    }
     gpu_ = create_device();
     // NvEncoder enables ID3D11Multithread protection before the producer starts.
     encoder_.emplace(gpu_, EncoderConfig{.width = FR_WIDTH, .height = FR_HEIGHT,
-                                        .bitrate = bitrate_, .level = 40});
+                                        .bitrate = bitrate_, .fps = fps_, .level = fps_ == 60 ? 42u : 40u});
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width = FR_WIDTH;
     desc.Height = FR_HEIGHT;
@@ -27,7 +24,10 @@ RtcH264::RtcH264(RtcDecoderFactory createDecoder, const std::filesystem::path& d
         timeline_.exceptions(std::ios::failbit | std::ios::badbit);
         timeline_.open(directory / "encoded.csv");
         timeline_ << "frame,rtp,source_us,submit_us,output_us,budget_bps,allocation_bps,target_bps,"
-                     "bytes,in_use,request_key,force_idr,idr,reconfigured,qp\n";
+                     "bytes,in_use,request_key,force_idr,idr,reconfigured,qp";
+        if (hardware_)
+            timeline_ << ",draw_us,wgc_us,capture_us";
+        timeline_ << '\n';
         std::ofstream caps;
         caps.exceptions(std::ios::failbit | std::ios::badbit);
         caps.open(directory / "nvenc.json");
@@ -43,13 +43,14 @@ unsigned RtcH264::in_use() const
     return count;
 }
 
-bool RtcH264::submit(const FrApi& api, FrPeer* peer, ID3D11Texture2D* nv12, unsigned frame)
+bool RtcH264::submit(const FrApi& api, FrPeer* peer, ID3D11Texture2D* nv12, unsigned frame, CaptureTime stamp)
 {
     for (unsigned i = 0; i < slots_.size(); ++i) {
         auto& slot = slots_[i];
         if (slot.busy.exchange(true))
             continue;
         gpu_.context->CopyResource(slot.texture.Get(), nv12);
+        slot.stamp = stamp;
         const FrTexture input{slot.texture.Get(), i, frame, now_us()};
         api.push_native(peer, &input);
         return true;
@@ -77,10 +78,15 @@ void RtcH264::encode(const FrTexture& frame, const FrEncode& input, FrUnit& resu
     result = {last_.bytes.data(), static_cast<uint32_t>(last_.bytes.size()),
               last_.idr, static_cast<int>(last_.average_qp)};
     if (timeline_.is_open()) {
-        timeline_ << std::format("{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
+        timeline_ << std::format("{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             frame.frame, input.rtp, frame.source_us, last_.submit_us, last_.output_us, input.budget_bps,
             input.allocation_bps, bitrate_, result.size, occupied, input.request_key, input.force_idr,
             result.idr, int(changed), result.qp);
+        if (hardware_) {
+            const auto stamp = slots_[frame.slot].stamp;
+            timeline_ << ',' << stamp.draw << ',' << stamp.wgc << ',' << stamp.capture;
+        }
+        timeline_ << '\n';
     }
 }
 
@@ -131,16 +137,7 @@ FrH264 RtcH264::callbacks()
                 return FR_REPORT_IO;
             } catch (...) { return 0; }
         },
-        [](void* ctx, const uint8_t* data, uint32_t size, uint32_t rtp, FrPlanes* out) -> int {
-            try {
-                auto& self = *static_cast<RtcH264*>(ctx);
-                if (!self.decoder_)
-                    return 0;
-                self.decoder_->decode({data, size}, rtp, out->y, out->stride_y,
-                                     out->u, out->stride_u, out->v, out->stride_v);
-                return 1;
-            } catch (...) { return 0; }
-        }
+        nullptr, fps_, int(hardware_), nullptr, nullptr, nullptr
     };
 }
 

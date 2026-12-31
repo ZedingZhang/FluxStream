@@ -1,7 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [ValidateSet('doctor', 'capture', 'encoder-probe', 'qp-check', 'local-video', 'rtc-smoke', 'rate-step')] [string]$Case = 'doctor',
+    [ValidateSet('doctor', 'capture', 'encoder-probe', 'qp-check', 'local-video', 'rtc-smoke', 'rate-step', 'rtc-gpu')] [string]$Case = 'doctor',
     [ValidateRange(15, 600)] [int]$Seconds = 180,
     [ValidateRange(10, 120)] [int]$ResizeCount = 10,
     [uint32]$Seed = 1337
@@ -167,6 +167,12 @@ function Test-LabCapture([string]$Directory) {
 }
 
 if (!(Test-Path -LiteralPath $hostExe)) { throw "Build $preset first. Missing $hostExe" }
+if ($Case -eq 'rtc-gpu') {
+    if ($PSBoundParameters.ContainsKey('ResizeCount') -or $Seed -ne 1337) {
+        throw 'rtc-gpu uses a fixed 1080p canvas with seed 1337. Only -Seconds can be changed.'
+    }
+    if (!$PSBoundParameters.ContainsKey('Seconds')) { $Seconds = 30 }
+}
 if ($Case -in 'rtc-smoke','rate-step' -and ($PSBoundParameters.ContainsKey('ResizeCount') -or
     $PSBoundParameters.ContainsKey('Seconds') -or $PSBoundParameters.ContainsKey('Seed'))) {
     throw "$Case uses a fixed RTC sequence. Omit -Seconds, -ResizeCount and -Seed."
@@ -214,7 +220,7 @@ if ($tools.git -and (Test-Path -LiteralPath "$root/.git")) {
 $gpu = Invoke-LabProcess $hostExe @('--diagnose') | ConvertFrom-Json
 $manifest = [ordered]@{
     run_id = $runId; case = $Case; seed = $Seed
-    seconds = switch ($Case) { 'capture' { $Seconds } 'encoder-probe' { 10 } 'qp-check' { 4 } 'local-video' { $Seconds } }
+    seconds = switch ($Case) { 'capture' { $Seconds } 'encoder-probe' { 10 } 'qp-check' { 4 } 'local-video' { $Seconds } 'rtc-gpu' { $Seconds } }
     resize_count = if ($Case -eq 'capture') { $ResizeCount } else { 0 }
     preset = $preset; build_type = $cache['CMAKE_BUILD_TYPE']; git = $git
     host_sha256 = (Get-FileHash -LiteralPath $hostExe).Hash
@@ -225,12 +231,12 @@ $manifest = [ordered]@{
     gpu = $gpu; fonts = @(Get-LabFonts); tools = $tools
     dependencies = $dependencies
 }
-if ($Case -in 'rtc-smoke','rate-step') {
+if ($Case -in 'rtc-smoke','rate-step','rtc-gpu') {
     $bridge = Join-Path $build 'flux_rtc.dll'
     if ($cache['FLUXSTREAM_RTC'] -ne 'ON' -or !(Test-Path -LiteralPath $bridge) -or !$manifest.viewer_sha256) {
         throw 'Rebuild Host and Viewer with FLUXSTREAM_RTC enabled.'
     }
-    $manifest.trials = if ($Case -eq 'rate-step') { 1 } else { 10 }
+    $manifest.trials = switch ($Case) { 'rate-step' { 1 } 'rtc-smoke' { 10 } 'rtc-gpu' { 4 } }
     $manifest.bridge_sha256 = (Get-FileHash -LiteralPath $bridge).Hash
     $manifest.compile_flags = @($cache['CMAKE_CXX_FLAGS'], $cache['CMAKE_CXX_FLAGS_RELEASE'])
     $manifest.bridge_build_sha256 = (Get-FileHash -LiteralPath "$root/rtc_bridge/BUILD.gn").Hash
@@ -240,10 +246,14 @@ if ($Case -in 'rtc-smoke','rate-step') {
 }
 $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$runDir/manifest.json" -Encoding utf8
 Write-Host "GPU: $($gpu | ConvertTo-Json -Compress)"
-if ($Case -in 'rtc-smoke','rate-step') {
+if ($Case -in 'rtc-smoke','rate-step','rtc-gpu') {
     . "$PSScriptRoot/local-video.ps1"
     . "$PSScriptRoot/rtc-smoke.ps1"
-    if ($Case -eq 'rate-step') {
+    if ($Case -eq 'rtc-gpu') {
+        if (!$gpu.wgc_supported -or !$gpu.d3d11va_h264_nv12) { throw 'WGC or D3D11 H.264 NV12 unavailable' }
+        . "$PSScriptRoot/rtc-gpu.ps1"
+        Invoke-GpuRuns
+    } elseif ($Case -eq 'rate-step') {
         . "$PSScriptRoot/rate-step.ps1"
         Invoke-RateStep
     } else {

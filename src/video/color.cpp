@@ -15,10 +15,10 @@ constexpr auto outputFormat = DXGI_FORMAT_NV12;
 constexpr auto outputSpace = DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709;
 }
 
-ColorConverter::ColorConverter(const Device& gpu, unsigned width, unsigned height)
+ColorConverter::ColorConverter(const Device& gpu, unsigned width, unsigned height, unsigned fps)
     : width_(width), height_(height)
 {
-    if (!width || !height || (width | height) % 2)
+    if (!fps || !width || !height || (width | height) % 2)
         throw std::invalid_argument("NV12 requires positive, even dimensions");
     if (!gpu.device || !gpu.context)
         throw std::invalid_argument("Video conversion requires a D3D11 device and context");
@@ -26,7 +26,7 @@ ColorConverter::ColorConverter(const Device& gpu, unsigned width, unsigned heigh
     check_hresult(gpu.context.As(&context_));
     D3D11_VIDEO_PROCESSOR_CONTENT_DESC content{};
     content.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
-    content.InputFrameRate = content.OutputFrameRate = {30, 1};
+    content.InputFrameRate = content.OutputFrameRate = {fps, 1};
     content.InputWidth = content.OutputWidth = width;
     content.InputHeight = content.OutputHeight = height;
     content.Usage = D3D11_VIDEO_USAGE_OPTIMAL_SPEED;

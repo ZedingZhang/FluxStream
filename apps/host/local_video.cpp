@@ -9,10 +9,11 @@ namespace flux {
 namespace fs = std::filesystem;
 
 LocalVideo::LocalVideo(const Device& gpu, std::wstring_view name, unsigned h,
-                       fs::path directory, unsigned seed)
-    : width(h == 720 ? 1280u : 1920u), height(h), seed(seed), gpu_(gpu),
-      directory_(std::move(directory)), pipe_(name, true), color_(gpu, width, height),
-      encoder_(gpu, {width, height, h == 720 ? 4'000'000u : 8'000'000u, 30}),
+                       fs::path directory, unsigned seed, unsigned fps)
+    : width(h == 720 ? 1280u : 1920u), height(h), seed(seed), fps(fps), gpu_(gpu),
+      directory_(std::move(directory)), pipe_(name, true), color_(gpu, width, height, fps),
+      encoder_(gpu, {.width = width, .height = height, .bitrate = h == 720 ? 4'000'000u : 8'000'000u,
+                     .fps = fps, .level = h == 720 ? 0u : fps == 60 ? 42u : 40u}),
       retained_(bgra_surface(gpu, width, height))
 {
     latest_.kind = Kind::video;
@@ -26,18 +27,8 @@ LocalVideo::LocalVideo(const Device& gpu, std::wstring_view name, unsigned h,
     }
 }
 
-void LocalVideo::mark_drawn(std::uint32_t frame)
+void LocalVideo::capture(ID3D11Texture2D* texture, std::uint32_t content, Micros source, Micros wgc, Micros received)
 {
-    draws_[frame % draws_.size()] = {frame, now_us()};
-}
-
-void LocalVideo::capture(ID3D11Texture2D* texture, std::uint32_t content, Micros wgc, Micros received)
-{
-    if (content <= latest_.content)
-        return;
-    const auto stamp = draws_[content % draws_.size()];
-    if (stamp.frame != content || stamp.time > received)
-        throw std::runtime_error("Capture has no matching source timestamp");
     // The WGC texture is reused. Retain a complete, independently owned image
     // so reconnecting to a motionless window never depends on another paint.
     gpu_.context->CopyResource(retained_.Get(), texture);
@@ -45,7 +36,7 @@ void LocalVideo::capture(ID3D11Texture2D* texture, std::uint32_t content, Micros
         ++overwritten_;
     dirty_ = true;
     latest_.content = content;
-    latest_.source_us = stamp.time;
+    latest_.source_us = source;
     latest_.capture_us = received;
     latestWgc_ = wgc;
 }

@@ -39,10 +39,13 @@ if(WIN32)
     target_link_libraries(flux_desktop PUBLIC d3d11 dxgi dxguid d2d1 dwrite dwmapi windowsapp windowscodecs advapi32)
     include(cmake/FFmpeg.cmake)
     include(cmake/WebRTC.cmake)
+    target_sources(Viewer PRIVATE apps/viewer/rtc_receiver.cpp)
+    target_include_directories(Viewer PRIVATE rtc_bridge)
     target_link_libraries(Viewer PRIVATE flux_decoder)
     target_sources(Host PRIVATE
         apps/host/encode_lab.cpp
         apps/host/local_video.cpp
+        apps/host/rtc_capture.cpp
         apps/host/qp_lab.cpp
         apps/host/lab.cpp
         src/capture/window_capture.cpp)
@@ -95,6 +98,8 @@ if(BUILD_TESTING)
     endif()
     find_program(PWSH_EXECUTABLE pwsh)
     if(PWSH_EXECUTABLE)
+        add_test(NAME rtc_gpu_metrics COMMAND "${PWSH_EXECUTABLE}" -NoProfile -File
+                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/rtc_gpu.ps1")
         add_test(NAME qp_decision COMMAND "${PWSH_EXECUTABLE}" -NoProfile -File
                  "${CMAKE_CURRENT_SOURCE_DIR}/tests/video_checks.ps1")
     endif()

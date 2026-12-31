@@ -26,6 +26,7 @@ class Preview {
 public:
     Preview(const Device& gpu, HWND window, bool lowLatency = false);
     HANDLE ready() const { return output_.ready(); }
+    ID2D1DeviceContext* prepare_target();
     void draw(ID3D11Texture2D* frame);
     IDXGISurface* surface() const { return output_.surface(); }
     void present() { output_.present(); }

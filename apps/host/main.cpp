@@ -6,9 +6,9 @@
 #include "encode_lab.h"
 #include "lab.h"
 #include "local_video.h"
+#include "rtc_capture.h"
 #include "rtc_session.h"
 #include "capture/window_capture.h"
-#include "session/wakeup.h"
 
 #include <dwmapi.h>
 #include <winrt/base.h>
@@ -20,16 +20,10 @@
 namespace flux {
 
 namespace {
-bool paused = false;
-
 LRESULT CALLBACK procedure(HWND hwnd, UINT message, WPARAM key, LPARAM data)
 {
     switch (message) {
     case WM_KEYDOWN:
-        if (key == VK_SPACE && !(data & (1L << 30))) {
-            paused = !paused;
-            return 0;
-        }
         if (key != VK_ESCAPE)
             break;
         [[fallthrough]];
@@ -79,7 +73,7 @@ bool pump()
     return true;
 }
 
-int run(const Device& gpu, Readback& readback, Lab* lab, LiveProbe* probe = nullptr, LocalVideo* local = nullptr)
+int run(const Device& gpu, Readback& readback, Lab* lab, LiveProbe* probe = nullptr)
 {
     WNDCLASSW wc{};
     wc.hInstance = GetModuleHandleW(nullptr);
@@ -90,39 +84,29 @@ int run(const Device& gpu, Readback& readback, Lab* lab, LiveProbe* probe = null
 
     RECT work{};
     winrt::check_bool(SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0));
-    UINT width = local ? local->width : 1280, height = local ? local->height : 720;
+    UINT width = 1280, height = 720;
     Window source(L"FluxStream | Source", WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX,
-                  work.left + (height == 1080 ? 0 : 24), work.top + (height == 1080 ? 0 : 32), width, height);
-    std::optional<Window> output;
-    std::optional<Preview> preview;
-    if (!local) {
-        output.emplace(L"FluxStream | WGC preview   ·   Esc to exit", WS_OVERLAPPEDWINDOW,
-                       std::max(work.left, work.right - 870), std::max(work.top, work.bottom - 550), 846, 508);
-        preview.emplace(gpu, output->hwnd);
-    }
-    const auto seed = local ? local->seed : probe ? probe->seed : lab ? lab->seed : 1337U;
+                  work.left + 24, work.top + 32, width, height);
+    Window output(L"FluxStream | WGC preview   ·   Esc to exit", WS_OVERLAPPEDWINDOW,
+                  std::max(work.left, work.right - 870), std::max(work.top, work.bottom - 550), 846, 508);
+    Preview preview(gpu, output.hwnd);
+    const auto seed = probe ? probe->seed : lab ? lab->seed : 1337U;
     std::uint32_t frame = 0;
     std::uint8_t epoch = 0;
     SwapChain input(gpu, source.hwnd);
     Canvas canvas;
-    const auto hidden = [&] { return IsIconic(source.hwnd) || (output && IsIconic(output->hwnd)); };
+    const auto hidden = [&] { return IsIconic(source.hwnd) || IsIconic(output.hwnd); };
     const auto draw = [&] {
         canvas.render(input.surface(), ++frame, epoch, seed);
         if (lab)
             lab->mark_drawn(frame);
-        if (local)
-            local->mark_drawn(frame);
         input.present();
     };
     ShowWindow(source.hwnd, SW_SHOWNOACTIVATE);
     draw();
     WindowCapture capture(gpu, source.hwnd);
-    if (output)
-        ShowWindow(output->hwnd, SW_SHOWNOACTIVATE);
+    ShowWindow(output.hwnd, SW_SHOWNOACTIVATE);
     const HANDLE ready = capture.ready();
-    std::optional<Wakeup> wake;
-    if (local)
-        wake.emplace();
     const auto start = now_us();
     Cadence cadence(start, 30);
     bool suspended = false;
@@ -133,8 +117,6 @@ int run(const Device& gpu, Readback& readback, Lab* lab, LiveProbe* probe = null
     while (pump()) {
         const auto now = now_us();
         const auto elapsed = now - start;
-        if (local)
-            local->poll();
         if (lab && elapsed >= lab->duration)
             return lab->finish(elapsed) ? 0 : 1;
         if (probe) {
@@ -146,7 +128,7 @@ int run(const Device& gpu, Readback& readback, Lab* lab, LiveProbe* probe = null
         }
         if (cadence.due(now)) {
             if (lab)
-                lab->exercise(source.hwnd, output->hwnd, elapsed);
+                lab->exercise(source.hwnd, output.hwnd, elapsed);
             if (hidden()) {
                 suspended = true;
             } else {
@@ -155,7 +137,7 @@ int run(const Device& gpu, Readback& readback, Lab* lab, LiveProbe* probe = null
                 if (rect.right > 0 && rect.bottom > 0) {
                     const bool resized = width != UINT(rect.right) || height != UINT(rect.bottom);
                     if (resized) {
-                        if (probe || local)
+                        if (probe)
                             throw std::runtime_error("Encoding requires a fixed source size");
                         canvas.reset();
                         width = rect.right;
@@ -170,16 +152,13 @@ int run(const Device& gpu, Readback& readback, Lab* lab, LiveProbe* probe = null
                         awaitingUntil = now_us() + transitionLimit;
                         firstExpected = frame + 1;
                     }
-                    if (!local || !local->pause_source(paused))
-                        draw();
+                    draw();
                 }
             }
         }
         const auto delay = std::max<Micros>(0, cadence.deadline() - now_us());
         const auto waitMs = static_cast<DWORD>((delay + 999) / 1000);
-        const DWORD status = local
-            ? (wake->wait(std::min<Micros>(delay, local->poll_interval()), ready) ? WAIT_OBJECT_0 : WAIT_TIMEOUT)
-            : MsgWaitForMultipleObjectsEx(1, &ready, waitMs, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        const DWORD status = MsgWaitForMultipleObjectsEx(1, &ready, waitMs, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         if (status == WAIT_FAILED)
             winrt::throw_last_error();
         if (status != WAIT_OBJECT_0 || suspended || hidden())
@@ -187,7 +166,7 @@ int run(const Device& gpu, Readback& readback, Lab* lab, LiveProbe* probe = null
         if (!capture.acquire(width, height))
             continue;
         const auto received = now_us();
-        if (lab || probe || local || awaitingUntil) {
+        if (lab || probe || awaitingUntil) {
             const auto sample = readback.marker(capture.texture());
             if (sample.transition_blank(received, awaitingUntil)) {
                 if (lab)
@@ -204,23 +183,17 @@ int run(const Device& gpu, Readback& readback, Lab* lab, LiveProbe* probe = null
                     continue;
                 if (probe)
                     probe->offer(capture.texture(), sample.value->frame, received);
-                if (local)
-                    local->capture(capture.texture(), sample.value->frame, capture.timestamp(), received);
             }
             awaitingUntil = 0;
         }
-        if (!preview)
-            continue;
-        preview->draw(capture.texture());
+        preview.draw(capture.texture());
         if (lab)
-            lab->snapshot(preview->surface());
+            lab->snapshot(preview.surface());
         const auto submitted = now_us();
-        preview->present();
+        preview.present();
         if (lab)
             lab->record(width, height, epoch, capture.timestamp(), received, submitted);
     }
-    if (local)
-        local->finish();
     return (lab || probe) ? 2 : 0;
 }
 
@@ -242,20 +215,20 @@ int wmain(int argc, wchar_t** argv)
 {
     using namespace flux;
     const std::wstring_view command = argc > 1 ? argv[1] : L"";
-    if (command == L"--rtc" || command == L"--rtc-h264")
-        return run_rtc(argc, argv, nullptr);
+    if (command == L"--rtc" || command == L"--rtc-h264" || command == L"--rtc-gpu")
+        return run_rtc(argc, argv, nullptr, &run_rtc_capture);
     if (command == L"--version") {
         std::puts("FluxStream Host " FLUXSTREAM_VERSION);
         return 0;
     }
     if (argc != 1 && !(argc == 2 && command == L"--diagnose") &&
-        !((argc == 3 || argc == 4 || argc == 6) && command == L"--local-video") &&
+        !((argc == 3 || argc == 4 || argc == 6 || argc == 7) && command == L"--local-video") &&
         !(argc == 4 && (command == L"--encoder-probe" || command == L"--qp-check")) &&
         !((argc == 5 || argc == 6) && command == L"--capture-test")) {
         std::puts("Host [--version | --diagnose | --capture-test SECONDS DIRECTORY SEED [RESIZES] | "
                   "--encoder-probe DIRECTORY SEED | --qp-check DIRECTORY SEED | "
-                  "--local-video NAME [720|1080 [DIRECTORY SEED]] | --rtc NAME [DIRECTORY [--snapshot]] | "
-                  "--rtc-h264 NAME [DIRECTORY [--snapshot]]]");
+                  "--local-video NAME [720|1080 [DIRECTORY SEED [30|60]]] | --rtc NAME [DIRECTORY [--snapshot]] | "
+                  "--rtc-h264 NAME [DIRECTORY [--snapshot]] | --rtc-gpu NAME 30|60 [DIRECTORY [--snapshot]]]");
         return command == L"--help" ? 0 : 2;
     }
     try {
@@ -273,14 +246,18 @@ int wmain(int argc, wchar_t** argv)
         }
         if (!supported)
             throw std::runtime_error("Windows Graphics Capture is unavailable");
-        Readback readback(gpu);
         if (command == L"--local-video") {
             const unsigned h = argc > 3 ? number(argv[3]) : 720;
             if (h != 720 && h != 1080)
                 throw std::invalid_argument("Choose 720 or 1080");
-            LocalVideo local(gpu, argv[2], h, argc == 6 ? argv[4] : L"", argc == 6 ? number(argv[5]) : 1337U);
-            return run(gpu, readback, nullptr, nullptr, &local);
+            const unsigned fps = argc == 7 ? number(argv[6]) : 30;
+            if (fps != 30 && fps != 60)
+                throw std::invalid_argument("Choose 30 or 60 fps");
+            LocalVideo local(gpu, argv[2], h, argc >= 6 ? argv[4] : L"", argc >= 6 ? number(argv[5]) : 1337U, fps);
+            run_local_capture(gpu, local);
+            return 0;
         }
+        Readback readback(gpu);
         if (command == L"--encoder-probe") {
             const auto seed = number(argv[3]);
             const std::filesystem::path directory(argv[2]);

@@ -6,6 +6,7 @@
 #include <windows.graphics.capture.interop.h>
 #include <windows.graphics.directx.direct3d11.interop.h>
 #include <d3d11_4.h>
+#include <chrono>
 
 namespace flux {
 using namespace winrt::Windows::Graphics;
@@ -53,7 +54,7 @@ bool WindowCapture::supported()
     return GraphicsCaptureSession::IsSupported();
 }
 
-WindowCapture::WindowCapture(const Device& gpu, HWND window) : state_(std::make_unique<State>())
+WindowCapture::WindowCapture(const Device& gpu, HWND window, [[maybe_unused]] unsigned fps) : state_(std::make_unique<State>())
 {
     auto& s = *state_;
     s.gpu = gpu;
@@ -76,6 +77,14 @@ WindowCapture::WindowCapture(const Device& gpu, HWND window) : state_(std::make_
     s.token = s.pool.FrameArrived([event = s.event](auto&&, auto&&) { SetEvent(event->get()); });
     s.session = s.pool.CreateCaptureSession(item);
     s.session.IsCursorCaptureEnabled(false);
+#if defined(NTDDI_WIN11_GE)
+    // The default capture interval can quantize 60 fps to every other
+    // refresh (50 fps at 100 Hz). Keep pacing in the source scheduler.
+    if (fps > 30) {
+        if (auto timing = s.session.try_as<IGraphicsCaptureSession5>())
+            timing.MinUpdateInterval(std::chrono::milliseconds(1));
+    }
+#endif
     s.session.StartCapture();
 }
 

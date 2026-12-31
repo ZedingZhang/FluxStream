@@ -60,7 +60,7 @@ Preview::Preview(const Device& gpu, HWND window, bool lowLatency) : window_(wind
     context_->SetUnitMode(D2D1_UNIT_MODE_PIXELS);
 }
 
-void Preview::draw(ID3D11Texture2D* frame)
+ID2D1DeviceContext* Preview::prepare_target()
 {
     RECT rect{};
     winrt::check_bool(GetClientRect(window_, &rect));
@@ -79,6 +79,14 @@ void Preview::draw(ID3D11Texture2D* frame)
         height_ = h;
     }
 
+    return context_.Get();
+}
+
+void Preview::draw(ID3D11Texture2D* frame)
+{
+    prepare_target();
+    const float w = float(width_), h = float(height_);
+    const auto format = D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE);
     ComPtr<IDXGISurface> surface;
     check_hresult(frame->QueryInterface(IID_PPV_ARGS(&surface)));
     const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, format);

@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="558" viewBox="0 0 1024 558" role="img" aria-labelledby="title desc">
+<title id="title">1080p 同机双进程视频延迟</title>
+<desc id="desc">按像素编号配对源画布和接收窗口的 Present 调用。每组测量 30 秒，单位为毫秒。</desc>
+<rect width="1024" height="558" rx="12" fill="#101c2a"/>
+<g fill="#acc3d5" font-size="16" font-family="Segoe UI, Microsoft YaHei, sans-serif">
+<text x="34" y="46" font-size="22" fill="#edf5fb" font-weight="600">1080p / 源画布到 Viewer 提交</text>
+<text x="980" y="46" text-anchor="end">每组 30 s  ·  单位 ms  ·  越低越好</text>
+<g text-anchor="end"><text x="815" y="95">p50</text><text x="898" y="95">p95</text><text x="981" y="95">p99</text></g>
+<path d="M34 296H990" stroke="#2b4154"/>
+<text x="34" y="339" font-size="20" fill="#edf5fb" font-weight="600">WebRTC / 60 fps 每秒 p95</text>
+<text x="980" y="339" text-anchor="end" fill="#ffbc72">目标 ≤ 50 ms</text>
+<path d='M188 103V282' stroke='#23384a'/><text x='188' y='95' text-anchor='middle'>0</text>
+<path d='M326 103V282' stroke='#23384a'/><text x='326' y='95' text-anchor='middle'>20</text>
+<path d='M464 103V282' stroke='#23384a'/><text x='464' y='95' text-anchor='middle'>40</text>
+<path d='M602 103V282' stroke='#23384a'/><text x='602' y='95' text-anchor='middle'>60</text>
+<path d='M740 103V282' stroke='#23384a'/><text x='740' y='95' text-anchor='middle'>80</text>
+<text x='34' y='132' fill='#84bcff'>Pipe · 30 fps</text>
+<path d='M444.94 127 H549.35' stroke='#84bcff' stroke-width='4'/>
+<circle cx='444.94' cy='127' r='5' fill='#101c2a' stroke='#84bcff' stroke-width='3'/>
+<circle cx='523.33' cy='127' r='7' fill='#84bcff'/>
+<path d='M549.35 121v12' stroke='#84bcff' stroke-width='3'/>
+<text x='815' y='132' text-anchor='end' fill='#eef6ff'>37.238</text>
+<text x='898' y='132' text-anchor='end' fill='#eef6ff'>48.598</text>
+<text x='981' y='132' text-anchor='end' fill='#eef6ff'>52.37</text>
+<text x='34' y='175' fill='#54dac2'>WebRTC · 30 fps</text>
+<path d='M396.4 170 H646.38' stroke='#54dac2' stroke-width='4'/>
+<circle cx='396.4' cy='170' r='5' fill='#101c2a' stroke='#54dac2' stroke-width='3'/>
+<circle cx='500.41' cy='170' r='7' fill='#54dac2'/>
+<path d='M646.38 164v12' stroke='#54dac2' stroke-width='3'/>
+<text x='815' y='175' text-anchor='end' fill='#eef6ff'>30.203</text>
+<text x='898' y='175' text-anchor='end' fill='#eef6ff'>45.277</text>
+<text x='981' y='175' text-anchor='end' fill='#eef6ff'>66.432</text>
+<text x='34' y='218' fill='#84bcff'>Pipe · 60 fps</text>
+<path d='M344.87 213 H431.25' stroke='#84bcff' stroke-width='4'/>
+<circle cx='344.87' cy='213' r='5' fill='#101c2a' stroke='#84bcff' stroke-width='3'/>
+<circle cx='391.67' cy='213' r='7' fill='#84bcff'/>
+<path d='M431.25 207v12' stroke='#84bcff' stroke-width='3'/>
+<text x='815' y='218' text-anchor='end' fill='#eef6ff'>22.735</text>
+<text x='898' y='218' text-anchor='end' fill='#eef6ff'>29.517</text>
+<text x='981' y='218' text-anchor='end' fill='#eef6ff'>35.254</text>
+<text x='34' y='261' fill='#54dac2'>WebRTC · 60 fps</text>
+<path d='M311.57 256 H383.4' stroke='#54dac2' stroke-width='4'/>
+<circle cx='311.57' cy='256' r='5' fill='#101c2a' stroke='#54dac2' stroke-width='3'/>
+<circle cx='359.78' cy='256' r='7' fill='#54dac2'/>
+<path d='M383.4 250v12' stroke='#54dac2' stroke-width='3'/>
+<text x='815' y='261' text-anchor='end' fill='#eef6ff'>17.909</text>
+<text x='898' y='261' text-anchor='end' fill='#eef6ff'>24.895</text>
+<text x='981' y='261' text-anchor='end' fill='#eef6ff'>28.319</text>
+<path d='M80 502 H980' stroke='#334b61' stroke-dasharray='6 5'/><text x='55' y='507' fill='#acc3d5' text-anchor='end'>0</text>
+<path d='M80 459.5 H980' stroke='#334b61' stroke-dasharray='6 5'/><text x='55' y='464.5' fill='#acc3d5' text-anchor='end'>25</text>
+<path d='M80 417 H980' stroke='#ffbc72' stroke-dasharray='6 5'/><text x='55' y='422' fill='#ffbc72' text-anchor='end'>50</text>
+<rect x='83' y='466.2' width='24' height='35.8' fill='#54dac2'><title>1 s · 60 帧 · 21.059 ms</title></rect>
+<rect x='113' y='477.5' width='24' height='24.5' fill='#54dac2'><title>2 s · 60 帧 · 14.412 ms</title></rect>
+<rect x='143' y='459.79' width='24' height='42.21' fill='#54dac2'><title>3 s · 60 帧 · 24.827 ms</title></rect>
+<rect x='173' y='465.36' width='24' height='36.64' fill='#54dac2'><title>4 s · 60 帧 · 21.555 ms</title></rect>
+<rect x='203' y='465.8' width='24' height='36.2' fill='#54dac2'><title>5 s · 60 帧 · 21.293 ms</title></rect>
+<rect x='233' y='458.02' width='24' height='43.98' fill='#54dac2'><title>6 s · 59 帧 · 25.869 ms</title></rect>
+<rect x='263' y='459.36' width='24' height='42.64' fill='#54dac2'><title>7 s · 61 帧 · 25.081 ms</title></rect>
+<rect x='293' y='460.96' width='24' height='41.04' fill='#54dac2'><title>8 s · 60 帧 · 24.142 ms</title></rect>
+<rect x='323' y='459.38' width='24' height='42.62' fill='#54dac2'><title>9 s · 60 帧 · 25.072 ms</title></rect>
+<rect x='353' y='465.58' width='24' height='36.42' fill='#54dac2'><title>10 s · 60 帧 · 21.424 ms</title></rect>
+<rect x='383' y='462.08' width='24' height='39.92' fill='#54dac2'><title>11 s · 60 帧 · 23.484 ms</title></rect>
+<rect x='413' y='464.13' width='24' height='37.87' fill='#54dac2'><title>12 s · 60 帧 · 22.278 ms</title></rect>
+<rect x='443' y='458.91' width='24' height='43.09' fill='#54dac2'><title>13 s · 60 帧 · 25.349 ms</title></rect>
+<rect x='473' y='459.91' width='24' height='42.09' fill='#54dac2'><title>14 s · 60 帧 · 24.761 ms</title></rect>
+<rect x='503' y='454.48' width='24' height='47.52' fill='#54dac2'><title>15 s · 59 帧 · 27.952 ms</title></rect>
+<rect x='533' y='460.95' width='24' height='41.05' fill='#54dac2'><title>16 s · 61 帧 · 24.149 ms</title></rect>
+<rect x='563' y='460.14' width='24' height='41.86' fill='#54dac2'><title>17 s · 60 帧 · 24.622 ms</title></rect>
+<rect x='593' y='463.98' width='24' height='38.02' fill='#54dac2'><title>18 s · 60 帧 · 22.362 ms</title></rect>
+<rect x='623' y='459.21' width='24' height='42.79' fill='#54dac2'><title>19 s · 59 帧 · 25.169 ms</title></rect>
+<rect x='653' y='457.66' width='24' height='44.34' fill='#54dac2'><title>20 s · 61 帧 · 26.084 ms</title></rect>
+<rect x='683' y='461.93' width='24' height='40.07' fill='#54dac2'><title>21 s · 60 帧 · 23.572 ms</title></rect>
+<rect x='713' y='461.51' width='24' height='40.49' fill='#54dac2'><title>22 s · 60 帧 · 23.818 ms</title></rect>
+<rect x='743' y='466.26' width='24' height='35.74' fill='#54dac2'><title>23 s · 60 帧 · 21.022 ms</title></rect>
+<rect x='773' y='460.67' width='24' height='41.33' fill='#54dac2'><title>24 s · 60 帧 · 24.314 ms</title></rect>
+<rect x='803' y='465.01' width='24' height='36.99' fill='#54dac2'><title>25 s · 60 帧 · 21.76 ms</title></rect>
+<rect x='833' y='460.71' width='24' height='41.29' fill='#54dac2'><title>26 s · 60 帧 · 24.289 ms</title></rect>
+<rect x='863' y='464.86' width='24' height='37.14' fill='#54dac2'><title>27 s · 60 帧 · 21.846 ms</title></rect>
+<rect x='893' y='460.15' width='24' height='41.85' fill='#54dac2'><title>28 s · 59 帧 · 24.618 ms</title></rect>
+<rect x='923' y='457.45' width='24' height='44.55' fill='#54dac2'><title>29 s · 60 帧 · 26.207 ms</title></rect>
+<rect x='953' y='461.27' width='24' height='40.73' fill='#54dac2'><title>30 s · 61 帧 · 23.958 ms</title></rect>
+<text x="80" y="532">0 s</text><text x="980" y="532" text-anchor="end">30 s</text>
+</g></svg>

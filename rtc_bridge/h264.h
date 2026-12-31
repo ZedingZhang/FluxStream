@@ -13,8 +13,9 @@ namespace flux_rtc {
 
 // Signaling, capture and the two codec queues share counters, never a peer.
 struct H264 {
-    explicit H264(FrH264 backend) : backend(backend) {}
+    explicit H264(FrH264 backend) : backend(backend), fps(backend.fps ? backend.fps : 30) {}
     const FrH264 backend;
+    const uint32_t fps;
     std::atomic<const char*> failure{nullptr};
     std::atomic_bool resume{};
     std::atomic<uint32_t> budget{FR_MAX_BPS}, applied{}, rates{}, frames{}, idrs{}, reads{}, scaled{};
@@ -22,10 +23,11 @@ struct H264 {
 
 using Stream = std::shared_ptr<H264>;
 webrtc::scoped_refptr<webrtc::VideoFrameBuffer> wrap_texture(Stream stream, FrTexture frame);
+bool read_surface(const Stream& stream, const webrtc::VideoFrameBuffer& buffer, FrDecoded& out);
 std::unique_ptr<webrtc::VideoEncoderFactory> encoder_factory(Stream stream);
 std::unique_ptr<webrtc::VideoDecoderFactory> decoder_factory(Stream stream);
-bool supported_h264(const webrtc::SdpVideoFormat& format);
-bool valid_fmtp(std::string_view parameters);
-bool valid_unit(std::span<const uint8_t> bytes, bool idr);
+bool supported_h264(const webrtc::SdpVideoFormat& format, uint32_t fps);
+bool valid_fmtp(std::string_view parameters, uint32_t fps = 30);
+bool valid_unit(std::span<const uint8_t> bytes, bool idr, uint32_t fps = 30);
 
 } // namespace flux_rtc

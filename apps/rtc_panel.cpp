@@ -1,5 +1,9 @@
 #include "rtc_panel.h"
 #include "flux_rtc.h"
+#include "video/display.h"
+#include "video/readback.h"
+
+#include <d3d11_4.h>
 
 #include <d2d1.h>
 #include <dwmapi.h>
@@ -48,10 +52,45 @@ PhaseLabel describe(RtcPhase phase, bool host)
     default: return {L"连接失败", red, L"无法建立 WebRTC 连接"};
     }
 }
+// The decoder and this swap chain share a protected immediate context.
+// The UI keeps one GPU copy for repaints after the sink lease is released.
+struct NativePanel {
+    Device gpu = create_device();
+    Preview output;
+    Readback readback{gpu};
+    ComPtr<ID3D11Texture2D> retained;
+    ComPtr<ID2D1Bitmap> video;
+    bool hasImage = false;
+
+    explicit NativePanel(HWND window) : output(gpu, window, true)
+    {
+        ComPtr<ID3D11Multithread> guard;
+        check_hresult(gpu.context.As(&guard));
+        guard->SetMultithreadProtected(TRUE);
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = FR_WIDTH;
+        desc.Height = FR_HEIGHT;
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        check_hresult(gpu.device->CreateTexture2D(&desc, nullptr, &retained));
+        ComPtr<IDXGISurface> surface;
+        check_hresult(retained.As(&surface));
+        auto* dc = output.prepare_target();
+        dc->SetUnitMode(D2D1_UNIT_MODE_DIPS);
+        const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
+            D2D1::PixelFormat(desc.Format, D2D1_ALPHA_MODE_IGNORE));
+        ComPtr<ID2D1Bitmap1> image;
+        check_hresult(dc->CreateBitmapFromDxgiSurface(surface.Get(), &props, &image));
+        video = image;
+    }
+};
 } // namespace
 
 struct RtcPanel::Impl {
     bool host, h264;
+    const unsigned gpuFps;
+    std::unique_ptr<NativePanel> native;
     const UINT width, height;
     unsigned command = 0;
     HWND window = nullptr;
@@ -65,8 +104,8 @@ struct RtcPanel::Impl {
     ComPtr<ID2D1HwndRenderTarget> screen;
     ComPtr<ID2D1Bitmap> video;
 
-    Impl(bool sender, bool hardware) : host(sender), h264(hardware),
-        width(hardware ? FR_WIDTH : 1280), height(hardware ? FR_HEIGHT : 720)
+    Impl(bool sender, bool h264, unsigned fps) : host(sender), h264(h264), gpuFps(fps),
+        width(h264 ? FR_WIDTH : 1280), height(h264 ? FR_HEIGHT : 720)
     {
         check_hresult(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory.GetAddressOf()));
         ComPtr<IDWriteFactory> writer;
@@ -110,11 +149,13 @@ struct RtcPanel::Impl {
             winrt::throw_last_error();
         const BOOL dark = TRUE;
         DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+        if (gpuFps && !host)
+            native = std::make_unique<NativePanel>(window);
         set_title();
         ShowWindow(window, SW_SHOWNOACTIVATE);
     }
 
-    ~Impl() { DestroyWindow(window); }
+    ~Impl() { native.reset(); DestroyWindow(window); }
 
     void set_title() const
     {
@@ -181,10 +222,43 @@ struct RtcPanel::Impl {
         return DefWindowProcW(hwnd, msg, key, data);
     }
 
+    Presentation paint_native(ID3D11Texture2D* texture, const std::filesystem::path* snapshot = nullptr)
+    {
+        auto& view = *native;
+        Presentation result{};
+        // Never build a second UI queue behind the latest-frame WebRTC sink.
+        const auto wait = WaitForSingleObject(view.output.ready(), 50);
+        if (wait == WAIT_TIMEOUT)
+            return result;
+        if (wait != WAIT_OBJECT_0)
+            winrt::throw_last_error();
+        result.draw = now_us();
+        if (texture) {
+            const auto pixel = view.readback.marker(texture).value;
+            if (!pixel || pixel->epoch || !pixel->frame)
+                throw std::runtime_error("Invalid decoded canvas marker");
+            result.frame = pixel->frame;
+            view.gpu.context->CopyResource(view.retained.Get(), texture);
+            view.hasImage = true;
+        }
+        check_hresult(draw(*view.output.prepare_target(), view.video));
+        if (snapshot)
+            view.readback.save_preview(view.output.surface(), *snapshot);
+        result.present = now_us();
+        view.output.present();
+        result.returned = now_us();
+        return result;
+    }
+
     void paint()
     {
         if (!bounds.width || !bounds.height)
             return;
+        if (native) {
+            if (!paint_native(nullptr).present)
+                InvalidateRect(window, nullptr, FALSE);
+            return;
+        }
         if (!screen) {
             const auto props = D2D1::HwndRenderTargetProperties(window, bounds, D2D1_PRESENT_OPTIONS_IMMEDIATELY);
             check_hresult(factory->CreateHwndRenderTarget(D2D1::RenderTargetProperties(), props, &screen));
@@ -212,13 +286,14 @@ struct RtcPanel::Impl {
         auto phase = status.phase;
         // Neither a local source image nor a successful signaling exchange proves media transport.
         if (phase == RtcPhase::live &&
-            (!status.pair || !status.channel || !status.control || !status.frames || (!telemetry && !status.paused && pixels.empty())))
+            (!status.pair || !status.channel || !status.control || !status.frames || (!telemetry && !status.paused &&
+                (native ? !native->hasImage : pixels.empty()))))
             phase = RtcPhase::connecting;
         const auto state = describe(phase, host);
         const bool active = phase == RtcPhase::connecting || phase == RtcPhase::live;
         const bool pair = active && status.pair;
         const bool open = active && status.channel;
-        if (phase == RtcPhase::live && !telemetry && !status.paused) {
+        if (phase == RtcPhase::live && !telemetry && !native && !status.paused) {
             if (!bitmap) {
                 const auto props = D2D1::BitmapProperties(
                     D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
@@ -251,10 +326,10 @@ struct RtcPanel::Impl {
         if (phase == RtcPhase::live && telemetry) {
             const float cy = (header + bottom) * .5f;
             const float margin = w * .075f;
-            text(margin, w, cy - 104, L"发送端  /  H.264 High 4.0", title, ink);
+            text(margin, w, cy - 104, gpuFps == 60 ? L"发送端  /  H.264 High 4.2" : L"发送端  /  H.264 High 4.0", title, ink);
             text(margin, w - margin, cy - 104, std::format(L"码率上限  {} Mbps", status.budget_bps / 1'000'000),
                  value, blue, DWRITE_TEXT_ALIGNMENT_TRAILING);
-            text(margin, w, cy - 69, L"D3D11  →  NV12  →  NVENC  →  WebRTC", value, muted);
+            text(margin, w, cy - 69, gpuFps ? L"WGC  →  NV12  →  NVENC  →  WebRTC" : L"D3D11  →  NV12  →  NVENC  →  WebRTC", value, muted);
             const auto metric = [&](float left, Text name, Text numberText, Color color) {
                 const float right = left + (w - margin * 2) / 4 - 10;
                 box(left, cy - 28, right, cy + 58, bar);
@@ -307,7 +382,11 @@ struct RtcPanel::Impl {
         box(158, 19, 159, 41, line);
         const Text mode = h264 ? (host ? L"WebRTC  /  H.264 NVENC  /  1080p30" : L"WebRTC  /  H.264 软件解码  /  1080p30")
                                : (host ? L"WebRTC    /    VP8 软件编码    /    720p30" : L"WebRTC    /    VP8 软件解码    /    720p30");
-        text(179, w - 150, 30, mode, value, muted);
+        if (gpuFps)
+            text(179, w - 150, 30, std::format(L"WebRTC  /  H.264 {}  /  1080p{}",
+                 host ? L"NVENC" : L"D3D11VA", gpuFps), value, muted);
+        else
+            text(179, w - 150, 30, mode, value, muted);
         dot(w - (phase == RtcPhase::live ? 122 : phase == RtcPhase::disconnected ? 82 : 97), 30, 4, state.color);
         text(w - 136, w - 22, 30, status.paused ? L"已暂停" : state.name, value, status.paused ? amber : state.color, DWRITE_TEXT_ALIGNMENT_TRAILING);
 
@@ -334,7 +413,7 @@ struct RtcPanel::Impl {
     }
 };
 
-RtcPanel::RtcPanel(bool host, bool h264) : impl_(std::make_unique<Impl>(host, h264)) {}
+RtcPanel::RtcPanel(bool host, bool h264, unsigned gpuFps) : impl_(std::make_unique<Impl>(host, h264, gpuFps)) {}
 RtcPanel::~RtcPanel() = default;
 
 bool RtcPanel::pump()
@@ -349,6 +428,21 @@ bool RtcPanel::pump()
     if (impl_->paintError)
         std::rethrow_exception(impl_->paintError);
     return !impl_->closed;
+}
+
+const Device* RtcPanel::native_device() const
+{
+    return impl_->native ? &impl_->native->gpu : nullptr;
+}
+
+RtcPanel::Presentation RtcPanel::present_native(ID3D11Texture2D* texture)
+{
+    if (IsIconic(impl_->window))
+        return {};
+    auto result = impl_->paint_native(texture);
+    if (result.present)
+        ValidateRect(impl_->window, nullptr);
+    return result;
 }
 
 unsigned RtcPanel::take_key() { return std::exchange(impl_->command, 0); }
@@ -370,13 +464,22 @@ void RtcPanel::update(const RtcStatus& status)
     if (changed)
         impl_->set_title();
     if (status.paused || status.phase == RtcPhase::waiting ||
-        status.phase == RtcPhase::disconnected || status.phase == RtcPhase::failed)
+        status.phase == RtcPhase::disconnected || status.phase == RtcPhase::failed) {
         impl_->pixels.clear();
-    InvalidateRect(impl_->window, nullptr, FALSE);
+        if (impl_->native)
+            impl_->native->hasImage = false;
+    }
+    if (!impl_->native || changed)
+        InvalidateRect(impl_->window, nullptr, FALSE);
 }
 
 void RtcPanel::snapshot(const std::filesystem::path& file)
 {
+    if (impl_->native) {
+        if (!impl_->paint_native(nullptr, &file).present)
+            throw std::runtime_error("Snapshot could not acquire the swap chain");
+        return;
+    }
     // Render the same client area offscreen, including when another window covers it.
     const auto bounds = impl_->bounds;
     ComPtr<IWICImagingFactory> wic;

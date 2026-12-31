@@ -3,6 +3,7 @@
 
 #include <d3d11_1.h>
 #include <winrt/base.h>
+#include <array>
 #include <cstring>
 #include <format>
 #include <limits>
@@ -58,8 +59,12 @@ struct HardwareDecoder::State {
     ComPtr<ID3D11VideoContext1> context;
     ComPtr<ID3D11VideoProcessorEnumerator> formats;
     ComPtr<ID3D11VideoProcessor> processor;
-    ComPtr<ID3D11Texture2D> output;
-    ComPtr<ID3D11VideoProcessorOutputView> target;
+    struct Destination {
+        ComPtr<ID3D11Texture2D> output;
+        ComPtr<ID3D11VideoProcessorOutputView> target;
+    };
+    std::array<Destination, output_slots> destinations;
+    ComPtr<ID3D11Device> device;
     ComPtr<ID3D11Texture2D> pool;
     std::vector<ComPtr<ID3D11VideoProcessorInputView>> inputs;
 
@@ -83,8 +88,8 @@ struct HardwareDecoder::State {
         codec->hw_device_ctx = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA);
         if (!codec->hw_device_ctx)
             throw std::runtime_error("FFmpeg D3D11VA unavailable");
-        auto device = reinterpret_cast<AVHWDeviceContext*>(codec->hw_device_ctx->data);
-        auto d3d = static_cast<AVD3D11VADeviceContext*>(device->hwctx);
+        auto hardware = reinterpret_cast<AVHWDeviceContext*>(codec->hw_device_ctx->data);
+        auto d3d = static_cast<AVD3D11VADeviceContext*>(hardware->hwctx);
         // FFmpeg owns these references and releases them with its device context.
         check_hresult(gpu.device.CopyTo(&d3d->device));
         check_hresult(gpu.context.CopyTo(&d3d->device_context));
@@ -99,13 +104,14 @@ struct HardwareDecoder::State {
         check_av(avcodec_open2(codec, h264, nullptr), "avcodec_open2");
     }
 
-    void create_processor(const Device& gpu)
+    void create_processor(const Device& gpu, unsigned fps)
     {
+        device = gpu.device;
         check_hresult(gpu.device.As(&video));
         check_hresult(gpu.context.As(&context));
         D3D11_VIDEO_PROCESSOR_CONTENT_DESC content{};
         content.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
-        content.InputFrameRate = content.OutputFrameRate = {30, 1};
+        content.InputFrameRate = content.OutputFrameRate = {fps, 1};
         content.InputWidth = content.OutputWidth = width;
         content.InputHeight = content.OutputHeight = height;
         content.Usage = D3D11_VIDEO_USAGE_OPTIMAL_SPEED;
@@ -129,20 +135,27 @@ struct HardwareDecoder::State {
         context->VideoProcessorSetStreamSourceRect(processor.Get(), 0, TRUE, &visible);
         context->VideoProcessorSetStreamDestRect(processor.Get(), 0, TRUE, &visible);
 
+        create_destination(destinations[0]);
+    }
+
+    void create_destination(Destination& dst)
+    {
         D3D11_TEXTURE2D_DESC desc{};
         desc.Width = width;
         desc.Height = height;
         desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
         desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
         desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-        check_hresult(gpu.device->CreateTexture2D(&desc, nullptr, &output));
+        check_hresult(device->CreateTexture2D(&desc, nullptr, &dst.output));
         D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC view{};
         view.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
-        check_hresult(video->CreateVideoProcessorOutputView(output.Get(), formats.Get(), &view, &target));
+        check_hresult(video->CreateVideoProcessorOutputView(dst.output.Get(), formats.Get(), &view, &dst.target));
     }
 
-    void convert()
+    void convert(Destination& dst)
     {
+        if (!dst.target)
+            create_destination(dst);
         auto texture = reinterpret_cast<ID3D11Texture2D*>(frame->data[0]);
         D3D11_TEXTURE2D_DESC desc{};
         texture->GetDesc(&desc);
@@ -162,22 +175,22 @@ struct HardwareDecoder::State {
         stream.Enable = TRUE;
         stream.InputFrameOrField = count;
         stream.pInputSurface = inputs[slice].Get();
-        check_hresult(context->VideoProcessorBlt(processor.Get(), target.Get(), count, 1, &stream));
+        check_hresult(context->VideoProcessorBlt(processor.Get(), dst.target.Get(), count, 1, &stream));
         ++count;
     }
 };
 
-HardwareDecoder::HardwareDecoder(const Device& gpu, unsigned width, unsigned height)
+HardwareDecoder::HardwareDecoder(const Device& gpu, unsigned width, unsigned height, unsigned fps)
     : state_(std::make_unique<State>())
 {
-    if (width == 0 || height == 0 || width > 4096 || height > 4096 || (width | height) % 2)
+    if (fps == 0 || width == 0 || height == 0 || width > 4096 || height > 4096 || (width | height) % 2)
         throw std::invalid_argument("Invalid H.264 picture dimensions");
     if (!gpu.device || !gpu.context)
         throw std::invalid_argument("D3D11 decoder requires a device and immediate context");
     state_->width = width;
     state_->height = height;
     state_->open(gpu);
-    state_->create_processor(gpu);
+    state_->create_processor(gpu, fps);
 }
 
 HardwareDecoder::~HardwareDecoder() = default;
@@ -185,11 +198,13 @@ unsigned HardwareDecoder::slice() const { return state_->slice; }
 unsigned HardwareDecoder::array_size() const { return static_cast<unsigned>(state_->inputs.size()); }
 Micros HardwareDecoder::decoded_us() const { return state_->decoded; }
 
-ID3D11Texture2D* HardwareDecoder::decode(std::span<const std::uint8_t> annexB, std::int64_t pts, bool idr)
+ID3D11Texture2D* HardwareDecoder::decode(std::span<const std::uint8_t> annexB, std::int64_t pts, bool idr,
+                                          unsigned slot)
 {
     auto& s = *state_;
     if (s.thread != GetCurrentThreadId())
         throw std::logic_error("Decode on the D3D11 owner thread");
+    auto& dst = s.destinations.at(slot);
     if (pts < 0 || annexB.empty() || annexB.size() > std::numeric_limits<int>::max() - AV_INPUT_BUFFER_PADDING_SIZE)
         throw std::invalid_argument("Invalid H.264 packet length or timestamp");
     const auto nals = nal_types(annexB);
@@ -217,11 +232,11 @@ ID3D11Texture2D* HardwareDecoder::decode(std::span<const std::uint8_t> annexB, s
     if (f.color_range != AVCOL_RANGE_MPEG || f.colorspace != AVCOL_SPC_BT709 ||
         f.color_primaries != AVCOL_PRI_BT709 || f.color_trc != AVCOL_TRC_BT709)
         throw std::runtime_error("Expected BT.709 limited-range H.264");
-    s.convert();
+    s.convert(dst);
     // Both decode and blit use the same immediate context. Return the slice to
     // FFmpeg only after the blit into our separate BGRA texture has been issued.
     av_frame_unref(s.frame);
-    return s.output.Get();
+    return dst.output.Get();
 }
 
 } // namespace flux

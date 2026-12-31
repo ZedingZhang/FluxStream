@@ -1,5 +1,8 @@
 #pragma once
 
+#include "capture/device.h"
+#include "capture/timing.h"
+
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -23,10 +26,16 @@ struct RtcStatus {
 // Owned and driven by the session's UI thread.
 class RtcPanel {
 public:
-    RtcPanel(bool host, bool h264);
+    struct Presentation {
+        Micros draw = 0, present = 0, returned = 0;
+        unsigned frame = 0;
+    };
+    RtcPanel(bool host, bool h264, unsigned gpuFps);
     ~RtcPanel();
 
     bool pump();
+    const Device* native_device() const;
+    Presentation present_native(ID3D11Texture2D* texture);
     unsigned take_key();
     void image(const std::uint8_t* bgra); // Copies the selected mode's tightly packed top-down BGRA frame.
     void update(const RtcStatus& status);

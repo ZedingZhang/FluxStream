@@ -1,8 +1,10 @@
 #pragma once
 
-#include "video/rtc_decoder.h"
+#include "host/rtc_capture.h"
+#include "viewer/rtc_receiver.h"
 
 namespace flux {
 // Only Viewer provides a decoder factory. Host owns the test source.
-int run_rtc(int argc, wchar_t** argv, RtcDecoderFactory createDecoder);
+using RtcCapture = decltype(&run_rtc_capture);
+int run_rtc(int argc, wchar_t** argv, RtcReceiverFactory createReceiver, RtcCapture capture = nullptr);
 }

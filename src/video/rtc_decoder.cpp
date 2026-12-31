@@ -24,7 +24,9 @@ void check_av(int status, const char* operation)
     }
 }
 
-struct State {
+} // namespace
+
+struct RtcDecoder::State {
     AVCodecContext* codec = nullptr;
     AVPacket* packet = av_packet_alloc();
     AVFrame* frame = av_frame_alloc();
@@ -37,23 +39,12 @@ struct State {
     }
 };
 
-class SoftwareDecoder final : public RtcDecoder {
-public:
-    SoftwareDecoder();
-    void decode(std::span<const std::uint8_t> annexB, std::int64_t timestamp,
-                std::uint8_t* y, int stride_y, std::uint8_t* u, int stride_u,
-                std::uint8_t* v, int stride_v) override;
-
-private:
-    State state_;
-};
-
-SoftwareDecoder::SoftwareDecoder()
+RtcDecoder::RtcDecoder() : state_(std::make_unique<State>())
 {
     const auto h264 = avcodec_find_decoder_by_name("h264");
     if (!h264)
         throw std::runtime_error("FFmpeg software H.264 decoder unavailable");
-    auto& s = state_;
+    auto& s = *state_;
     s.codec = avcodec_alloc_context3(h264);
     if (!s.codec || !s.packet || !s.frame)
         throw std::bad_alloc();
@@ -66,9 +57,11 @@ SoftwareDecoder::SoftwareDecoder()
     check_av(avcodec_open2(s.codec, h264, nullptr), "avcodec_open2");
 }
 
-void SoftwareDecoder::decode(std::span<const std::uint8_t> annexB, std::int64_t timestamp,
-                             std::uint8_t* y, int stride_y, std::uint8_t* u, int stride_u,
-                             std::uint8_t* v, int stride_v)
+RtcDecoder::~RtcDecoder() = default;
+
+void RtcDecoder::decode(std::span<const std::uint8_t> annexB, std::int64_t timestamp,
+                        std::uint8_t* y, int stride_y, std::uint8_t* u, int stride_u,
+                        std::uint8_t* v, int stride_v)
 {
     if (!y || !u || !v || stride_y < width || stride_u < width / 2 || stride_v < width / 2)
         throw std::invalid_argument("Invalid 1080p I420 output planes");
@@ -79,7 +72,7 @@ void SoftwareDecoder::decode(std::span<const std::uint8_t> annexB, std::int64_t 
     if (!nals.complete(nals.idr))
         throw std::invalid_argument("Missing H.264 slice or parameter sets");
 
-    auto& s = state_;
+    auto& s = *state_;
     // WebRTC's buffer need not have FFmpeg's required zero padding.
     check_av(av_new_packet(s.packet, static_cast<int>(annexB.size())), "av_new_packet");
     std::memcpy(s.packet->data, annexB.data(), annexB.size());
@@ -100,13 +93,6 @@ void SoftwareDecoder::decode(std::span<const std::uint8_t> annexB, std::int64_t 
     const int strides[4]{stride_y, stride_u, stride_v};
     av_image_copy(planes, strides, f.data, f.linesize, AV_PIX_FMT_YUV420P, width, height);
     av_frame_unref(s.frame);
-}
-
-} // namespace
-
-std::unique_ptr<RtcDecoder> make_rtc_decoder()
-{
-    return std::make_unique<SoftwareDecoder>();
 }
 
 } // namespace flux

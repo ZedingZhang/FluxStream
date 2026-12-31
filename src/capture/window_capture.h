@@ -11,7 +11,7 @@ namespace flux {
 class WindowCapture {
 public:
     static bool supported();
-    WindowCapture(const Device& gpu, HWND window);
+    WindowCapture(const Device& gpu, HWND window, unsigned fps = 30);
     ~WindowCapture();
     HANDLE ready() const;
     void reset(UINT width, UINT height);

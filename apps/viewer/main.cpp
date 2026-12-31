@@ -90,9 +90,9 @@ struct Window {
 
 class Viewer {
 public:
-    Viewer(const Device& gpu, std::wstring_view name, Path dir, unsigned index, bool snapshot)
+    Viewer(const Device& gpu, std::wstring_view name, Path dir, unsigned index, bool snapshot, unsigned fps)
         : gpu_(gpu), pipe_(name, false), preview_(gpu, window_.hwnd, true), readback_(gpu),
-          directory_(std::move(dir)), index_(index), snapshot_(snapshot)
+          directory_(std::move(dir)), index_(index), fps_(fps), snapshot_(snapshot)
     {
         if (!directory_.empty()) {
             log_.exceptions(std::ios::badbit | std::ios::failbit);
@@ -165,9 +165,9 @@ private:
         }
 
         if (!decoder_) {
-            decoder_.emplace(gpu_, m.width, m.height);
-            const auto title = std::format(L"FluxStream | Viewer   ·   {} × {}   ·   D3D11VA   ·   R: IDR   Esc: Exit",
-                                           m.width, m.height);
+            decoder_.emplace(gpu_, m.width, m.height, fps_);
+            const auto title = std::format(L"FluxStream | Viewer   ·   {} × {}   ·   {} fps   ·   D3D11VA   ·   R: IDR   Esc: Exit",
+                                           m.width, m.height, fps_);
             SetWindowTextW(window_.hwnd, title.c_str());
         }
         image_ = decoder_->decode(m.payload, m.media_us, m.idr);
@@ -243,9 +243,9 @@ private:
             summary << std::format(
                 "{{\"pid\":{},\"session\":{},\"decoded\":{},\"presented\":{},\"replaced\":{},"
                 "\"pending\":{},\"requests\":{},\"decoder\":\"d3d11va\",\"format\":\"AV_PIX_FMT_D3D11\","
-                "\"cpu_frame_readbacks\":{},\"cpu_frame_bytes\":{},\"markers\":{},\"marker_bytes\":{}}}\n",
+                "\"processor_fps\":{},\"cpu_frame_readbacks\":{},\"cpu_frame_bytes\":{},\"markers\":{},\"marker_bytes\":{}}}\n",
                 GetCurrentProcessId(), session_, decoded_, presented_, replaced_, int(pending_), requests_,
-                reads.frames, reads.frameBytes, reads.markers, reads.markerBytes);
+                fps_, reads.frames, reads.frameBytes, reads.markers, reads.markerBytes);
             summary.close();
         }
         return 0;
@@ -260,7 +260,7 @@ private:
     std::optional<HardwareDecoder> decoder_;
     ID3D11Texture2D* image_ = nullptr;
     Path directory_;
-    unsigned index_;
+    unsigned index_, fps_;
     bool snapshot_, pending_ = false;
     std::ofstream log_;
     Message current_{};
@@ -275,15 +275,17 @@ private:
 int wmain(int argc, wchar_t** argv)
 {
     const std::wstring_view cmd = argc > 1 ? argv[1] : L"";
-    if (cmd == L"--rtc" || cmd == L"--rtc-h264")
-        return flux::run_rtc(argc, argv, flux::make_rtc_decoder);
+    if (cmd == L"--rtc" || cmd == L"--rtc-h264" || cmd == L"--rtc-gpu")
+        return flux::run_rtc(argc, argv, flux::make_rtc_receiver);
     if (argc == 2 && cmd == L"--version") {
         std::puts("FluxStream Viewer " FLUXSTREAM_VERSION);
         return 0;
     }
+    const std::wstring_view option = argc == 6 ? argv[5] : L"30";
     if (cmd != L"--local-video" || (argc != 3 && argc != 5 && argc != 6) ||
-        (argc == 6 && std::wstring_view(argv[5]) != L"--snapshot")) {
-        std::puts("Viewer --local-video NAME [DIRECTORY INDEX [--snapshot]] | --rtc[-h264] NAME [DIRECTORY [--snapshot]]");
+        (option != L"--snapshot" && option != L"30" && option != L"60")) {
+        std::puts("Viewer --local-video NAME [DIRECTORY INDEX [30|60|--snapshot]] | --rtc[-h264] NAME [DIRECTORY [--snapshot]] | "
+                  "--rtc-gpu NAME 30|60 [DIRECTORY [--snapshot]]");
         return cmd == L"--help" ? 0 : 2;
     }
     try {
@@ -297,7 +299,8 @@ int wmain(int argc, wchar_t** argv)
         winrt::check_bool(SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2));
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
         const auto gpu = flux::create_device();
-        flux::Viewer viewer(gpu, argv[2], argc >= 5 ? argv[3] : L"", index, argc == 6);
+        flux::Viewer viewer(gpu, argv[2], argc >= 5 ? argv[3] : L"", index,
+                            option == L"--snapshot", option == L"60" ? 60u : 30u);
         return viewer.run();
     } catch (const winrt::hresult_error& error) {
         std::fprintf(stderr, "Viewer HRESULT 0x%08X: %s\n", static_cast<unsigned>(error.code()),

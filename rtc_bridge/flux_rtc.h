@@ -42,6 +42,16 @@ typedef struct FrUnit {
     int idr, qp;
 } FrUnit;
 
+// On success decode_native transfers a slot to the WebRTC frame. The
+// application fills the D3D11 texture, decoder timings (QPC microseconds)
+// and surface indices. The bridge supplies rtp and sink_us.
+typedef struct FrDecoded {
+    void* texture;
+    uint32_t slot, rtp;
+    int64_t received_us, decoded_us, converted_us, sink_us;
+    uint32_t slice, array_size;
+} FrDecoded;
+
 // encode returns 1 on success, 0 on codec failure or FR_REPORT_IO.
 enum { FR_REPORT_IO = -1 };
 
@@ -53,6 +63,11 @@ typedef struct FrH264 {
     int (*read)(void*, const FrTexture*, FrPlanes*);
     int (*encode)(void*, const FrTexture*, const FrEncode*, FrUnit*);
     int (*decode)(void*, const uint8_t*, uint32_t size, uint32_t rtp, FrPlanes*);
+    uint32_t fps; // 0 selects 30 for the software comparison path.
+    int hardware;
+    int (*decode_native)(void*, const uint8_t*, uint32_t size, uint32_t rtp, int idr, FrDecoded*);
+    void (*release_native)(void*, uint32_t slot);
+    void (*notify_frame)(void*); // Optional wakeup from the receive sink.
 } FrH264;
 
 typedef struct FrStatus {
@@ -63,6 +78,11 @@ typedef struct FrStatus {
     uint32_t frames, messages_sent, messages_received;
     uint64_t bytes;
     char error[64]; // Fixed diagnostic codes, never SDP or SDK error text.
+    // Cumulative inbound video values from the latest RTCStatsReport.
+    uint64_t jitter_buffer_delay_us, jitter_emitted, processing_delay_us, frames_dropped;
+    // Latest ICE RTT, nonnegative loss and cumulative retransmits sent
+    // (Host) or received (Viewer). Missing optional values default to zero.
+    uint64_t rtt_us, packets_lost, retransmitted_packets;
 } FrStatus;
 
 typedef struct FrApi {
@@ -75,6 +95,9 @@ typedef struct FrApi {
     int (*set_budget)(FrPeer*, uint32_t bps);
     int (*request_key)(FrPeer*);
     int (*pull_frame)(FrPeer*, uint8_t* bgra, uint32_t* received);
+    // Returns 1 for a new leased BGRA frame, 0 if empty or -1 on error.
+    // The current lease is valid until the next pull_native or destroy.
+    int (*pull_native)(FrPeer*, FrDecoded*, uint32_t* received);
 } FrApi;
 
 typedef const FrApi* (*FrEntry)(void);

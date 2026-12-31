@@ -2,7 +2,6 @@
 
 #include "flux_rtc.h"
 #include "video/nvenc.h"
-#include "video/rtc_decoder.h"
 
 #include <array>
 #include <atomic>
@@ -16,16 +15,17 @@ namespace flux {
 // The producer writes a slot only after the last native frame releases it.
 class RtcH264 {
 public:
-    RtcH264(RtcDecoderFactory createDecoder, const std::filesystem::path& directory);
+    RtcH264(const std::filesystem::path& directory, unsigned fps, bool hardware);
+    struct CaptureTime { Micros draw = 0, wgc = 0, capture = 0; };
     FrH264 callbacks();
     const Device& device() const { return gpu_; }
-    bool submit(const FrApi& api, FrPeer* peer, ID3D11Texture2D* nv12, unsigned frame);
+    bool submit(const FrApi& api, FrPeer* peer, ID3D11Texture2D* nv12, unsigned frame, CaptureTime stamp);
     unsigned dropped() const { return dropped_; }
     unsigned in_use() const;
-    std::uint64_t readbacks() const
+    ReadTotals readbacks() const
     {
         std::lock_guard lock(readLock_);
-        return gpu_.reads->frames;
+        return *gpu_.reads;
     }
     unsigned changes() const { return changes_; }
 
@@ -33,6 +33,7 @@ private:
     struct Slot {
         Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
         std::atomic_bool busy = false;
+        CaptureTime stamp;
     };
     void encode(const FrTexture& frame, const FrEncode& input, FrUnit& result);
     void read(const FrTexture& frame, FrPlanes& output);
@@ -42,7 +43,8 @@ private:
     mutable std::mutex readLock_;
     unsigned bitrate_ = FR_MAX_BPS;
     std::optional<NvEncoder> encoder_;
-    std::unique_ptr<RtcDecoder> decoder_;
+    unsigned fps_;
+    bool hardware_;
     AccessUnit last_;
     std::ofstream timeline_;
 };

@@ -24,11 +24,15 @@
 #include "libyuv/convert.h"
 #include "libyuv/convert_argb.h"
 
+#include <windows.h>
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -37,6 +41,24 @@ namespace {
 using namespace webrtc;
 using Pc = PeerConnectionInterface;
 constexpr int width = 1280, height = 720;
+
+// Match the app's QPC origin and conversion, including on long uptimes.
+int64_t qpc_us()
+{
+    static const auto hz = [] {
+        LARGE_INTEGER value{};
+        QueryPerformanceFrequency(&value);
+        return value.QuadPart;
+    }();
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    return now.QuadPart / hz * 1'000'000 + now.QuadPart % hz * 1'000'000 / hz;
+}
+
+uint64_t stats_us(std::optional<double> seconds)
+{
+    return seconds && *seconds > 0 ? static_cast<uint64_t>(std::llround(*seconds * 1e6)) : 0;
+}
 
 class Loopback final : public NetworkManager {
 public:
@@ -142,7 +164,7 @@ struct Stats : RTCStatsCollectorCallback {
         const auto transport = report.GetAs<RTCTransportStats>(*rtp.transport_id);
         if (!codec || codec->mime_type != (box->h264 ? "video/H264" : "video/VP8"))
             return box->fail("unexpected_video_codec");
-        if (box->h264 && (!codec->sdp_fmtp_line || !flux_rtc::valid_fmtp(*codec->sdp_fmtp_line)))
+        if (box->h264 && (!codec->sdp_fmtp_line || !flux_rtc::valid_fmtp(*codec->sdp_fmtp_line, box->h264->fps)))
             return box->fail("h264_fmtp_mismatch");
         if (!transport || !transport->selected_candidate_pair_id)
             return;
@@ -161,6 +183,7 @@ struct Stats : RTCStatsCollectorCallback {
         s.h264 = !!box->h264;
         s.frames = frames;
         s.bytes = bytes;
+        s.rtt_us = stats_us(pair->current_round_trip_time);
     }
 
     void OnStatsDelivered(const scoped_refptr<const RTCStatsReport>& report) override
@@ -171,12 +194,23 @@ struct Stats : RTCStatsCollectorCallback {
                 if (stream->kind == "video") {
                     check(*report, *stream, stream->frames_encoded.value_or(0), stream->bytes_sent.value_or(0));
                     box->status.implementation_verified = stream->encoder_implementation == "FluxStream NVENC";
+                    box->status.retransmitted_packets = stream->retransmitted_packets_sent.value_or(0);
                 }
         } else {
             for (auto stream : report->GetStatsOfType<RTCInboundRtpStreamStats>())
                 if (stream->kind == "video") {
                     check(*report, *stream, stream->frames_decoded.value_or(0), stream->bytes_received.value_or(0));
-                    box->status.implementation_verified = stream->decoder_implementation == "FluxStream FFmpeg";
+                    const bool native = box->h264 && box->h264->backend.hardware;
+                    auto& s = box->status;
+                    s.implementation_verified = stream->decoder_implementation ==
+                        (native ? "FluxStream D3D11VA" : "FluxStream FFmpeg");
+                    s.jitter_buffer_delay_us = stats_us(stream->jitter_buffer_delay);
+                    s.jitter_emitted = stream->jitter_buffer_emitted_count.value_or(0);
+                    s.processing_delay_us = stats_us(stream->total_processing_delay);
+                    s.frames_dropped = stream->frames_dropped.value_or(0);
+                    // RFC 3550 counts duplicate packets as negative losses.
+                    s.packets_lost = std::max(0, stream->packets_lost.value_or(0));
+                    s.retransmitted_packets = stream->retransmitted_packets_received.value_or(0);
                 }
         }
     }
@@ -198,6 +232,15 @@ struct FrPeer final : webrtc::PeerConnectionObserver, webrtc::DataChannelObserve
 
     bool start()
     {
+        if (box->h264) {
+            const auto& codec = box->h264->backend;
+            if (box->h264->fps != 30 && !(box->h264->fps == 60 && codec.hardware))
+                return false;
+            if (host && (!codec.release || !codec.encode || (!codec.hardware && !codec.read)))
+                return false;
+            if (!host && (codec.hardware ? !codec.decode_native || !codec.release_native : !codec.decode))
+                return false;
+        }
         LoggingConfig logs;
         logs.set_log_to_stderr(false);
         logs.set_debug_severity(LS_NONE);
@@ -315,7 +358,7 @@ struct FrPeer final : webrtc::PeerConnectionObserver, webrtc::DataChannelObserve
                 return false;
             parameters.degradation_preference = DegradationPreference::MAINTAIN_FRAMERATE_AND_RESOLUTION;
             parameters.encodings[0].max_bitrate_bps = bps;
-            parameters.encodings[0].max_framerate = 30;
+            parameters.encodings[0].max_framerate = box->h264->fps;
             if (!sender->SetParameters(parameters).ok())
                 return false;
         }
@@ -359,14 +402,24 @@ struct FrPeer final : webrtc::PeerConnectionObserver, webrtc::DataChannelObserve
         auto media = transceiver->receiver()->track();
         if (host || track || !media || media->kind() != MediaStreamTrackInterface::kVideoKind)
             return box->fail("unexpected_track");
+        if (box->h264 && box->h264->backend.hardware)
+            transceiver->receiver()->SetJitterBufferMinimumDelay(0.0);
         track = static_cast<VideoTrackInterface*>(media.get());
         track->AddOrUpdateSink(this, VideoSinkWants{});
     }
     void OnFrame(const VideoFrame& frame) override
     {
-        std::lock_guard lock(video_lock);
-        latest = frame.video_frame_buffer();
-        ++received;
+        const auto& stream = box->h264;
+        const bool native = stream && stream->backend.hardware;
+        const auto sink = native ? qpc_us() : 0;
+        {
+            std::lock_guard lock(video_lock);
+            latest = frame.video_frame_buffer();
+            latest_sink_us = sink;
+            ++received;
+        }
+        if (native && stream->backend.notify_frame)
+            stream->backend.notify_frame(stream->backend.context);
     }
 
     void attach(scoped_refptr<DataChannelInterface> channel)
@@ -439,7 +492,7 @@ struct FrPeer final : webrtc::PeerConnectionObserver, webrtc::DataChannelObserve
             if (!video || content.rejected)
                 continue;
             for (const auto& codec : video->codecs()) {
-                if (box->h264 ? flux_rtc::supported_h264(SdpVideoFormat(codec.name, codec.params))
+                if (box->h264 ? flux_rtc::supported_h264(SdpVideoFormat(codec.name, codec.params), box->h264->fps)
                               : codec.name == "VP8")
                     compatible = true;
             }
@@ -500,6 +553,8 @@ struct FrPeer final : webrtc::PeerConnectionObserver, webrtc::DataChannelObserve
 
     int pull(uint8_t* bgra, uint32_t* count)
     {
+        if (box->h264 && box->h264->backend.hardware)
+            return -1;
         scoped_refptr<VideoFrameBuffer> frame;
         {
             std::lock_guard lock(video_lock);
@@ -519,6 +574,28 @@ struct FrPeer final : webrtc::PeerConnectionObserver, webrtc::DataChannelObserve
         return 1;
     }
 
+    int pull_native(FrDecoded& out, uint32_t& count)
+    {
+        if (host || !box->h264 || !box->h264->backend.hardware)
+            return -1;
+        // The caller may use the prior texture until this point. Release
+        // before taking the lock to keep the decoder pool available.
+        leased = nullptr;
+        int64_t sink;
+        {
+            std::lock_guard lock(video_lock);
+            leased = std::move(latest);
+            sink = latest_sink_us;
+            count = received;
+        }
+        if (!leased)
+            return 0;
+        if (!flux_rtc::read_surface(box->h264, *leased, out))
+            return -1;
+        out.sink_us = sink;
+        return 1;
+    }
+
     const bool host;
     WinsockInitializer winsock;
     bool gathered = false;
@@ -532,11 +609,12 @@ struct FrPeer final : webrtc::PeerConnectionObserver, webrtc::DataChannelObserve
     scoped_refptr<RtpSenderInterface> sender;
     scoped_refptr<VideoTrackInterface> track;
     std::mutex video_lock;
-    scoped_refptr<VideoFrameBuffer> latest;
+    scoped_refptr<VideoFrameBuffer> latest, leased;
+    int64_t latest_sink_us = 0;
     uint32_t received = 0;
 };
 
-extern "C" __declspec(dllexport) const FrApi* flux_rtc_v2()
+extern "C" __declspec(dllexport) const FrApi* flux_rtc_v3()
 {
     static const FrApi api{
         [](int host, const FrH264* media) -> FrPeer* {
@@ -564,7 +642,8 @@ extern "C" __declspec(dllexport) const FrApi* flux_rtc_v2()
                 return peer->sender && peer->sender->GenerateKeyFrame({}).ok();
             });
         },
-        [](FrPeer* peer, uint8_t* pixels, uint32_t* count) { return peer->pull(pixels, count); }
+        [](FrPeer* peer, uint8_t* pixels, uint32_t* count) { return peer->pull(pixels, count); },
+        [](FrPeer* peer, FrDecoded* frame, uint32_t* count) { return peer->pull_native(*frame, *count); }
     };
     return &api;
 }

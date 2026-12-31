@@ -9,7 +9,7 @@ namespace flux {
 // to the converter. Copy it into an encoder slot before converting another frame.
 class ColorConverter {
 public:
-    ColorConverter(const Device& gpu, unsigned width, unsigned height);
+    ColorConverter(const Device& gpu, unsigned width, unsigned height, unsigned fps = 30);
     ColorConverter(const ColorConverter&) = delete;
     ColorConverter& operator=(const ColorConverter&) = delete;
     ID3D11Texture2D* convert(ID3D11Texture2D* bgra);

@@ -1,6 +1,6 @@
 # WebRTC 原生适配层
 
-**W05 接入了原生纹理和 NVENC 编码器工厂。** 两端使用 `--rtc-h264` 可运行 [1080p30 H.264 回环](../docs/week-05.md)。Viewer 暂用 FFmpeg 软件解码。`--rtc` 保留 [W04 的 720p30 VP8 回环](../docs/week-04.md)。
+**W06 已用原生纹理在两端接入 NVENC 和 D3D11VA。** 使用 `--rtc-gpu demo 60` 或 `--rtc-gpu demo 30` 运行[硬件视频回环](../docs/week-06.md)。两端使用 `--rtc-h264 demo` 可运行 [W05 的 1080p30 软件解码版本](../docs/week-05.md)。`--rtc` 保留 [W04 的 720p30 VP8 回环](../docs/week-04.md)。
 
 ## 构建并验证
 
@@ -10,6 +10,7 @@
 cmake --preset win-release -DFLUXSTREAM_RTC=ON
 cmake --build --preset win-release
 ctest --preset win-release -R "native_frame|h264|rate_change|keyframe" --no-tests=error
+pwsh -NoProfile -File tools/lab.ps1 -Case rtc-gpu
 pwsh -NoProfile -File tools/lab.ps1 -Case rate-step
 pwsh -NoProfile -File tools/lab.ps1 -Case rtc-smoke
 ```
@@ -25,15 +26,16 @@ pwsh -NoProfile -File tools/lab.ps1 -Case rtc-smoke
 
 [deps.lock.json](../deps.lock.json) 中的 `webrtc_sdk` 单独记录运行版本。[构建规则](BUILD.gn)用 GN 和 Ninja 编译 [bridge.cc](bridge.cc) 和 [h264.cc](h264.cc)，链接预编译的静态库并输出 `flux_rtc.dll`，复制到两个 exe 所在目录。这里没有在本机编译整个上游源码树。初次下载合计约 833 MiB，解压还需额外空间。脚本核对版本、压缩包、库、编译器和选定头文件树的 SHA-256。Gitiles 动态生成的 libc++ 压缩包以展开后的文件树校验。仓库只提交构建规则、代码和锁定值。
 
-默认启用 `BUILD_TESTING`，GN 同时生成 `out/rtc/bridge/rtc_codec_tests.exe`。它使用相同 SDK 的视频帧和编解码器接口，借助[测试后端](../tests/rtc_codec.cc)检查槽位释放、格式、回调、RTP 时间戳、暂停和关键帧请求。硬件路径由 `rate-step` 验证。
+默认启用 `BUILD_TESTING`，GN 同时生成 `out/rtc/bridge/rtc_codec_tests.exe`。它使用相同 SDK 的视频帧和编解码器接口，借助[测试后端](../tests/rtc_codec.cc)检查槽位释放、格式、回调、RTP 时间戳、暂停和关键帧请求。硬编码及其控制由 `rate-step` 验证，双向纹理交接和硬解显示由 `rtc-gpu` 验证。
 
 ## 调用约定
 
-[flux_rtc.h](flux_rtc.h) 定义唯一导出入口 `flux_rtc_v2`，通过函数表创建和销毁不透明对象。MSVC 应用仅在 `--rtc` 和 `--rtc-h264` 模式加载 DLL。请一起更新两个 exe 和 DLL。每个进程一个会话，UI 线程负责轮询和信令。Host 的单独送帧线程先于 PeerConnection 停止。适配层在 WebRTC 信令线程上注销观察者、移除接收端、关闭连接并释放工厂，最后停止信令线程和网络线程。异步 SDP 和统计回调只持有共享消息队列及状态。
+[flux_rtc.h](flux_rtc.h) 定义唯一导出入口 `flux_rtc_v3`，通过函数表创建和销毁不透明对象。MSVC 应用仅在 `--rtc`、`--rtc-h264` 和 `--rtc-gpu` 模式加载 DLL。请一起更新两个 exe 和 DLL。每个进程一个会话，UI 线程负责轮询和信令。Host 的单独送帧线程先于 PeerConnection 停止。适配层在 WebRTC 信令线程上注销观察者、移除接收端、关闭连接并释放工厂，最后停止信令线程和网络线程。异步 SDP 和统计回调只持有共享消息队列及状态。
 
 - VP8 源按行传入紧密排列的 BGRA。H.264 源用 `push_native` 交接 NV12 纹理槽，应用持有 D3D11 对象。原生帧的最后一个引用在任意线程调用 `release`，归还前禁止覆盖。应用先停止送帧再销毁连接，等待编解码队列退出后才释放回调上下文。
-- 编码队列调用 `FrH264::encode`。访问单元的内存由应用持有，适配层验证 SPS、PPS 和切片并在下次编码前复制。接收端把解码结果写入适配层分配的 I420 平面。异常在回调内转换成状态码。
-- 只接受 High Level 4.0、`packetization-mode=1` 和 1080p30。`SetRates` 分配与应用上限取较小值。暂停时停止提交 NVENC 并通过控制通道发送 `hold`，恢复时发送 `play` 并强制 IDR。显式请求经发送器 `GenerateKeyFrame` 到达编码器。
+- 编码队列调用 `FrH264::encode`。访问单元的内存由应用持有，适配层验证 SPS、PPS 和切片并在下次编码前复制。软件接收端把解码结果写入适配层分配的 I420 平面。异常在回调内转换成状态码。
+- 硬件接收端的 `decode_native` 将解码器的 NV12 数组切片转换至独立的 BGRA 槽，`kNative` 帧带着纹理、槽号和计时记录进入 VideoSink。接收线程只保留最新帧并唤醒 UI。`pull_native` 返回的纹理有效至下次拉取或销毁连接。UI 在此之前复制到本地 GPU 纹理供窗口重绘，最后一个引用调用 `release_native`。硬件模式遇到隐式 I420 转换或缩放即报错。
+- 1080p30 和 1080p60 分别使用 High Level 4.0 和 4.2，均为 `packetization-mode=1`。`SetRates` 分配与应用上限取较小值。暂停时停止提交 NVENC 并通过控制通道发送 `hold`，恢复时发送 `play` 并强制 IDR。显式请求经发送器 `GenerateKeyFrame` 到达编码器。
 
 ## 重跑 W01 独立小目标
 

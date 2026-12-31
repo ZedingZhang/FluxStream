@@ -2,6 +2,7 @@
 
 #include "api/make_ref_counted.h"
 #include "api/video/i420_buffer.h"
+#include "api/video/video_timing.h"
 #include "common_video/h264/h264_common.h"
 #include "common_video/h264/sps_parser.h"
 #include "modules/video_coding/include/video_codec_interface.h"
@@ -14,18 +15,24 @@ namespace flux_rtc {
 namespace {
 using namespace webrtc;
 
-SdpVideoFormat format()
+// 120 x 68 macroblocks per frame need High Level 4.2 at 60 fps.
+const char* profile_level(uint32_t fps)
 {
-    return SdpVideoFormat("H264", {{"profile-level-id", "640028"}, {"packetization-mode", "1"}});
+    return fps == 60 ? "64002a" : "640028";
+}
+
+SdpVideoFormat format(uint32_t fps)
+{
+    return SdpVideoFormat("H264", {{"profile-level-id", profile_level(fps)}, {"packetization-mode", "1"}});
 }
 
 } // namespace
 
-bool supported_h264(const webrtc::SdpVideoFormat& value)
+bool supported_h264(const webrtc::SdpVideoFormat& value, uint32_t fps)
 {
-    if (value.name != "H264")
+    if (value.name != "H264" || (fps != 30 && fps != 60))
         return false;
-    const auto expected = format();
+    const auto expected = format(fps);
     for (const auto& [key, entry] : expected.parameters) {
         const auto it = value.parameters.find(key);
         if (it == value.parameters.end() || it->second != entry)
@@ -44,7 +51,15 @@ FrPlanes planes(I420Buffer& buffer)
 class Texture : public VideoFrameBuffer {
 public:
     Texture(Stream stream, FrTexture frame) : stream(std::move(stream)), frame(frame) {}
-    ~Texture() override { stream->backend.release(stream->backend.context, frame.slot); }
+    Texture(Stream stream, FrDecoded decoded) : stream(std::move(stream)), decoded(decoded) {}
+    ~Texture() override
+    {
+        const auto& backend = stream->backend;
+        if (decoded.texture)
+            backend.release_native(backend.context, decoded.slot);
+        else
+            backend.release(backend.context, frame.slot);
+    }
     Type type() const override { return Type::kNative; }
     int width() const override { return FR_WIDTH; }
     int height() const override { return FR_HEIGHT; }
@@ -52,6 +67,10 @@ public:
     scoped_refptr<I420BufferInterface> ToI420() override
     {
         ++stream->reads;
+        if (stream->backend.hardware) {
+            stream->failure = "unexpected_i420";
+            return nullptr;
+        }
         auto buffer = I420Buffer::Create(width(), height());
         auto out = planes(*buffer);
         if (!stream->backend.read(stream->backend.context, &frame, &out)) {
@@ -64,11 +83,16 @@ public:
     scoped_refptr<VideoFrameBuffer> CropAndScale(int x, int y, int w, int h, int ow, int oh) override
     {
         ++stream->scaled;
+        if (stream->backend.hardware) {
+            stream->failure = "unexpected_scale";
+            return nullptr;
+        }
         return VideoFrameBuffer::CropAndScale(x, y, w, h, ow, oh);
     }
 
     const Stream stream;
-    const FrTexture frame;
+    const FrTexture frame{};
+    const FrDecoded decoded{};
 };
 
 class Encoder final : public VideoEncoder {
@@ -89,7 +113,7 @@ public:
     int InitEncode(const VideoCodec* codec, const Settings&) override
     {
         if (!codec || codec->codecType != kVideoCodecH264 || codec->width != FR_WIDTH ||
-            codec->height != FR_HEIGHT || codec->maxFramerate > 30 || codec->numberOfSimulcastStreams > 1)
+            codec->height != FR_HEIGHT || codec->maxFramerate > stream->fps || codec->numberOfSimulcastStreams > 1)
             return fail("h264_unsupported_settings");
         allocation = codec->startBitrate * 1000;
         dropNext = false;
@@ -139,6 +163,8 @@ public:
             buffer->width() != FR_WIDTH || buffer->height() != FR_HEIGHT)
             return fail("non_native_input");
         const auto& texture = static_cast<const Texture&>(*buffer);
+        if (texture.stream != stream || !texture.frame.texture || !stream->backend.encode)
+            return fail("invalid_source_texture");
         if (stream->resume.exchange(false))
             key = true;
         FrEncode input{frame.rtp_timestamp(), budget, allocation, target, requested, requested || key};
@@ -147,7 +173,7 @@ public:
         if (encoded != 1)
             return fail(encoded == FR_REPORT_IO ? "report_io" : "nvenc_submit_failed");
         if (!result.data || (input.force_idr && !result.idr) ||
-            !valid_unit({result.data, result.size}, result.idr))
+            !valid_unit({result.data, result.size}, result.idr, stream->fps))
             return fail("h264_invalid_output");
 
         EncodedImage image;
@@ -159,6 +185,8 @@ public:
         image._encodedHeight = FR_HEIGHT;
         image.SetFrameType(result.idr ? VideoFrameType::kVideoFrameKey : VideoFrameType::kVideoFrameDelta);
         image.qp_ = result.qp;
+        if (stream->backend.hardware)
+            image.SetPlayoutDelay(VideoPlayoutDelay::Minimal());
         CodecSpecificInfo info;
         info.codecType = kVideoCodecH264;
         info.codecSpecific.H264 = {H264PacketizationMode::NonInterleaved, kNoTemporalIdx, false, !!result.idr};
@@ -189,7 +217,12 @@ private:
 class Decoder final : public VideoDecoder {
 public:
     explicit Decoder(Stream stream) : stream(std::move(stream)) {}
-    DecoderInfo GetDecoderInfo() const override { return {"FluxStream FFmpeg", false}; }
+    DecoderInfo GetDecoderInfo() const override
+    {
+        if (stream->backend.hardware)
+            return {"FluxStream D3D11VA", true};
+        return {"FluxStream FFmpeg", false};
+    }
     bool Configure(const Settings& settings) override { return settings.codec_type() == kVideoCodecH264; }
     int32_t RegisterDecodeCompleteCallback(DecodedImageCallback* cb) override
     {
@@ -205,15 +238,34 @@ public:
     {
         if (!callback)
             return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
-        auto yuv = I420Buffer::Create(FR_WIDTH, FR_HEIGHT);
-        auto out = planes(*yuv);
-        if (!image.size() || image.size() > UINT32_MAX ||
-            !stream->backend.decode(stream->backend.context, image.data(), static_cast<uint32_t>(image.size()),
-                                    image.RtpTimestamp(), &out)) {
-            stream->failure = "ffmpeg_decode_failed";
-            return WEBRTC_VIDEO_CODEC_ERROR;
+        if (!image.size() || image.size() > UINT32_MAX)
+            return fail("h264_invalid_input");
+        const auto size = static_cast<uint32_t>(image.size());
+        const auto& backend = stream->backend;
+        scoped_refptr<VideoFrameBuffer> buffer;
+        if (backend.hardware) {
+            if (!backend.decode_native || !backend.release_native ||
+                !valid_unit({image.data(), size}, image.IsKey(), stream->fps))
+                return fail("h264_invalid_input");
+            FrDecoded surface{};
+            const auto status = backend.decode_native(backend.context, image.data(), size, image.RtpTimestamp(),
+                                                       image.IsKey(), &surface);
+            if (status != 1)
+                return fail(status == FR_REPORT_IO ? "report_io" : "d3d11va_decode_failed");
+            if (!surface.texture) {
+                backend.release_native(backend.context, surface.slot);
+                return fail("d3d11va_missing_surface");
+            }
+            surface.rtp = image.RtpTimestamp();
+            buffer = make_ref_counted<Texture>(stream, surface);
+        } else {
+            auto yuv = I420Buffer::Create(FR_WIDTH, FR_HEIGHT);
+            auto out = planes(*yuv);
+            if (!backend.decode || !backend.decode(backend.context, image.data(), size, image.RtpTimestamp(), &out))
+                return fail("ffmpeg_decode_failed");
+            buffer = std::move(yuv);
         }
-        auto frame = VideoFrame::Builder().set_video_frame_buffer(yuv)
+        auto frame = VideoFrame::Builder().set_video_frame_buffer(std::move(buffer))
                          .set_rtp_timestamp(image.RtpTimestamp()).build();
         callback->Decoded(frame);
         ++stream->frames;
@@ -223,6 +275,11 @@ public:
     }
 
 private:
+    int fail(const char* reason)
+    {
+        stream->failure = reason;
+        return WEBRTC_VIDEO_CODEC_ERROR;
+    }
     const Stream stream;
     DecodedImageCallback* callback = nullptr;
 };
@@ -230,10 +287,10 @@ private:
 class Encoders final : public VideoEncoderFactory {
 public:
     explicit Encoders(Stream value) : stream(std::move(value)) {}
-    std::vector<SdpVideoFormat> GetSupportedFormats() const override { return {format()}; }
+    std::vector<SdpVideoFormat> GetSupportedFormats() const override { return {format(stream->fps)}; }
     std::unique_ptr<VideoEncoder> Create(const Environment&, const SdpVideoFormat& codec) override
     {
-        return supported_h264(codec) ? std::make_unique<Encoder>(stream) : nullptr;
+        return supported_h264(codec, stream->fps) ? std::make_unique<Encoder>(stream) : nullptr;
     }
 private:
     const Stream stream;
@@ -242,26 +299,29 @@ private:
 class Decoders final : public VideoDecoderFactory {
 public:
     explicit Decoders(Stream value) : stream(std::move(value)) {}
-    std::vector<SdpVideoFormat> GetSupportedFormats() const override { return {format()}; }
+    std::vector<SdpVideoFormat> GetSupportedFormats() const override { return {format(stream->fps)}; }
     std::unique_ptr<VideoDecoder> Create(const Environment&, const SdpVideoFormat& codec) override
     {
-        return supported_h264(codec) ? std::make_unique<Decoder>(stream) : nullptr;
+        return supported_h264(codec, stream->fps) ? std::make_unique<Decoder>(stream) : nullptr;
     }
 private:
     const Stream stream;
 };
 } // namespace
 
-bool valid_fmtp(std::string_view params)
+bool valid_fmtp(std::string_view params, uint32_t fps)
 {
+    constexpr std::string_view profile_field = "profile-level-id=";
+    if (fps != 30 && fps != 60)
+        return false;
     bool profile = false, mode = false;
     while (!params.empty()) {
         while (params.starts_with(' '))
             params.remove_prefix(1);
         const auto pos = params.find(';');
         const auto field = params.substr(0, pos);
-        if (field.starts_with("profile-level-id=")) {
-            if (profile || field != "profile-level-id=640028")
+        if (field.starts_with(profile_field)) {
+            if (profile || field.substr(profile_field.size()) != profile_level(fps))
                 return false;
             profile = true;
         } else if (field.starts_with("packetization-mode=")) {
@@ -277,8 +337,10 @@ bool valid_fmtp(std::string_view params)
 }
 
 // Check the actual Annex B access unit before handing it to the RTP packetizer.
-bool valid_unit(std::span<const uint8_t> bytes, bool idr)
+bool valid_unit(std::span<const uint8_t> bytes, bool idr, uint32_t fps)
 {
+    if (fps != 30 && fps != 60)
+        return false;
     bool sps = false, pps = false, slice = false;
     for (const auto& index : webrtc::H264::FindNaluIndices(bytes)) {
         auto nal = bytes.subspan(index.payload_start_offset, index.payload_size);
@@ -286,7 +348,7 @@ bool valid_unit(std::span<const uint8_t> bytes, bool idr)
             return false;
         const auto type = nal.front() & 31;
         if (type == 7) {
-            if (nal.size() < 5 || nal[1] != 100 || nal[2] != 0 || nal[3] != 40)
+            if (nal.size() < 5 || nal[1] != 100 || nal[2] != 0 || nal[3] != (fps == 60 ? 42 : 40))
                 return false;
             const auto state = webrtc::SpsParser::ParseSps(nal.subspan(1));
             if (!state || state->width != FR_WIDTH || state->height != FR_HEIGHT)
@@ -307,6 +369,19 @@ webrtc::scoped_refptr<webrtc::VideoFrameBuffer> wrap_texture(Stream stream, FrTe
 {
     return webrtc::make_ref_counted<Texture>(std::move(stream), frame);
 }
+
+bool read_surface(const Stream& stream, const webrtc::VideoFrameBuffer& buffer, FrDecoded& out)
+{
+    // The private H.264 factories are the only sources of native buffers.
+    if (buffer.type() != webrtc::VideoFrameBuffer::Type::kNative)
+        return false;
+    const auto& texture = static_cast<const Texture&>(buffer);
+    if (texture.stream != stream || !texture.decoded.texture)
+        return false;
+    out = texture.decoded;
+    return true;
+}
+
 std::unique_ptr<webrtc::VideoEncoderFactory> encoder_factory(Stream stream)
 {
     return std::make_unique<Encoders>(std::move(stream));

@@ -26,6 +26,13 @@ constexpr auto idr = std::to_array<uint8_t>({
 });
 constexpr uint8_t delta[] = {0, 0, 1, 0x41, 0x9a};
 const SdpVideoFormat format("H264", {{"profile-level-id", "640028"}, {"packetization-mode", "1"}});
+const SdpVideoFormat format60("H264", {{"profile-level-id", "64002a"}, {"packetization-mode", "1"}});
+// Only change the level_idc field of the header fixture for the 60 fps checks.
+constexpr auto idr42 = [] {
+    auto sample = idr;
+    sample[7] = 42;
+    return sample;
+}();
 
 struct Backend {
     uint32_t held = 0, releases = 0, submissions = 0;
@@ -66,13 +73,99 @@ struct Backend {
         CHECK(texture->source_us == self.held * 33'333LL);
         ++self.submissions;
         self.last = *input;
-        *out = input->force_idr && !self.ignore_key ? FrUnit{idr.data(), idr.size(), 1, 23}
+        const auto& key = self.stream->fps == 60 ? idr42 : idr;
+        *out = input->force_idr && !self.ignore_key ? FrUnit{key.data(), static_cast<uint32_t>(key.size()), 1, 23}
                                                     : FrUnit{delta, sizeof(delta), 0, 26};
         return 1;
     }
 
-    flux_rtc::Stream stream = std::make_shared<flux_rtc::H264>(FrH264{this, release, read, encode, nullptr});
+    explicit Backend(uint32_t fps = 0)
+        : stream(std::make_shared<flux_rtc::H264>(FrH264{this, release, read, encode, nullptr, fps, fps == 60}))
+    {}
+    flux_rtc::Stream stream;
 };
+
+struct Receiver final : DecodedImageCallback {
+    scoped_refptr<VideoFrameBuffer> surface;
+    unsigned leases = 0, releases = 0;
+    bool fail = false;
+
+    int32_t Decoded(VideoFrame& frame) override
+    {
+        CHECK(frame.rtp_timestamp() == 0xfffffffeu && !surface);
+        surface = frame.video_frame_buffer();
+        return WEBRTC_VIDEO_CODEC_OK;
+    }
+
+    static int decode(void* ctx, const uint8_t*, uint32_t size, uint32_t rtp, int key, FrDecoded* out)
+    {
+        auto& self = *static_cast<Receiver*>(ctx);
+        CHECK(key && size == idr.size() && rtp == 0xfffffffeu && !self.leases);
+        if (self.fail)
+            return 0;
+        ++self.leases;
+        *out = {ctx, 2, 0, 1234, 1300, 1360, 0, 1, 8};
+        return 1;
+    }
+
+    static void release(void* ctx, uint32_t slot)
+    {
+        auto& self = *static_cast<Receiver*>(ctx);
+        CHECK(slot == 2 && self.leases == 1);
+        --self.leases;
+        ++self.releases;
+    }
+};
+
+void hardware_receiver(uint32_t fps)
+{
+    Receiver receiver;
+    const auto stream = std::make_shared<flux_rtc::H264>(
+        FrH264{&receiver, nullptr, nullptr, nullptr, nullptr, fps, 1, Receiver::decode, Receiver::release});
+    const auto factory = flux_rtc::decoder_factory(stream);
+    const auto& expected = fps == 60 ? format60 : format;
+    const auto& sample = fps == 60 ? idr42 : idr;
+    const auto& wrong = fps == 60 ? idr : idr42;
+    CHECK(factory->GetSupportedFormats() == std::vector{expected});
+    const auto env = CreateEnvironment();
+    CHECK(!factory->Create(env, fps == 60 ? format : format60));
+    const auto decoder = factory->Create(env, expected);
+    CHECK(decoder && decoder->GetDecoderInfo().is_hardware_accelerated);
+    CHECK(decoder->GetDecoderInfo().implementation_name == "FluxStream D3D11VA");
+    VideoDecoder::Settings settings;
+    settings.set_codec_type(kVideoCodecH264);
+    CHECK(decoder->Configure(settings));
+    CHECK(decoder->RegisterDecodeCompleteCallback(&receiver) == WEBRTC_VIDEO_CODEC_OK);
+    EncodedImage image;
+    image.SetRtpTimestamp(0xfffffffeu);
+    image.SetFrameType(kVideoFrameKey);
+    image.SetEncodedData(EncodedImageBuffer::Create(sample.data(), sample.size()));
+    CHECK(decoder->Decode(image, 0) == WEBRTC_VIDEO_CODEC_OK);
+    CHECK(receiver.surface && receiver.leases == 1 && stream->frames == 1 && stream->idrs == 1);
+    CHECK(receiver.surface->type() == VideoFrameBuffer::Type::kNative && stream->reads == 0);
+    FrDecoded out{};
+    auto held = std::move(receiver.surface);
+    CHECK(flux_rtc::read_surface(stream, *held, out));
+    CHECK(out.texture == &receiver && out.slot == 2 && out.rtp == 0xfffffffeu);
+    CHECK(out.received_us == 1234 && out.decoded_us == 1300 && out.converted_us == 1360);
+    CHECK(out.slice == 1 && out.array_size == 8);
+    const auto failure = [&] {
+        const auto* text = stream->failure.load();
+        return std::string_view(text ? text : "");
+    };
+    CHECK(!held->ToI420() && stream->reads == 1 && failure() == "unexpected_i420");
+    CHECK(!held->Scale(640, 360) && stream->scaled == 1 && failure() == "unexpected_scale");
+    held = nullptr;
+    CHECK(!receiver.leases && receiver.releases == 1);
+    receiver.fail = true;
+    CHECK(decoder->Decode(image, 0) == WEBRTC_VIDEO_CODEC_ERROR);
+    CHECK(failure() == "d3d11va_decode_failed");
+    image.SetEncodedData(EncodedImageBuffer::Create(wrong.data(), wrong.size()));
+    CHECK(decoder->Decode(image, 0) == WEBRTC_VIDEO_CODEC_ERROR);
+    CHECK(failure() == "h264_invalid_input" && !receiver.surface);
+    CHECK(receiver.releases == 1 && stream->frames == 1);
+    CHECK(decoder->Release() == WEBRTC_VIDEO_CODEC_OK);
+}
 
 void native_frame()
 {
@@ -96,6 +189,8 @@ void native_frame()
     CHECK(buffer && backend.held == 43);
     buffer = nullptr;
     CHECK(backend.releases == 2);
+    hardware_receiver(30);
+    hardware_receiver(60);
 }
 
 void h264()
@@ -104,6 +199,10 @@ void h264()
     using flux_rtc::valid_unit;
     CHECK(valid_fmtp("packetization-mode=1;profile-level-id=640028"));
     CHECK(valid_fmtp("profile-level-id=640028; packetization-mode=1"));
+    CHECK(valid_fmtp("profile-level-id=64002a;packetization-mode=1", 60));
+    CHECK(!valid_fmtp("profile-level-id=64002a;packetization-mode=1", 30));
+    CHECK(!valid_fmtp("profile-level-id=640028;packetization-mode=1", 60));
+    CHECK(!valid_fmtp("profile-level-id=640028;packetization-mode=1", 45));
     CHECK(!valid_fmtp("profile-level-id=640028"));
     CHECK(!valid_fmtp("packetization-mode=0;profile-level-id=640028"));
     CHECK(!valid_fmtp("packetization-mode=1;profile-level-id=64001f"));
@@ -160,14 +259,14 @@ struct Sender final : EncodedImageCallback {
     uint32_t delivered = 0, dropped = 0, number = 0, rtp = 0;
     bool key = false, requestDrop = false;
 
-    Sender()
+    explicit Sender(uint32_t fps = 30) : backend(fps)
     {
-        encoder = flux_rtc::encoder_factory(backend.stream)->Create(CreateEnvironment(), format);
+        encoder = flux_rtc::encoder_factory(backend.stream)->Create(CreateEnvironment(), fps == 60 ? format60 : format);
         VideoCodec codec;
         codec.codecType = kVideoCodecH264;
         codec.width = FR_WIDTH;
         codec.height = FR_HEIGHT;
-        codec.maxFramerate = 30;
+        codec.maxFramerate = fps;
         codec.startBitrate = 8000;
         CHECK(encoder && encoder->InitEncode(&codec, {1, 1200}) == WEBRTC_VIDEO_CODEC_OK);
         CHECK(encoder->RegisterEncodeCompleteCallback(this) == WEBRTC_VIDEO_CODEC_OK);
@@ -183,7 +282,10 @@ struct Sender final : EncodedImageCallback {
         CHECK(image._encodedWidth == FR_WIDTH && image._encodedHeight == FR_HEIGHT);
         key = image.IsKey();
         CHECK(key == h264.idr_frame && image.qp_ == (key ? 23 : 26));
-        const std::span<const uint8_t> expected = key ? std::span<const uint8_t>(idr) : delta;
+        if (backend.stream->backend.hardware)
+            CHECK(image.PlayoutDelay() == VideoPlayoutDelay::Minimal());
+        const auto& header = backend.stream->fps == 60 ? idr42 : idr;
+        const std::span<const uint8_t> expected = key ? std::span<const uint8_t>(header) : delta;
         CHECK(image.data() != expected.data() && std::ranges::equal(image, expected));
         ++delivered;
         Result result(Result::OK);
@@ -261,6 +363,10 @@ void rate_change()
 
 void keyframe()
 {
+    Sender fast(60);
+    fast.send();
+    fast.send();
+    CHECK(fast.delivered == 2 && !fast.key);
     Sender s;
     const auto& last = s.backend.last;
     s.send();
