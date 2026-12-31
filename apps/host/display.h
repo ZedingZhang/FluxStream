@@ -1,0 +1,37 @@
+#pragma once
+
+#include "capture/device.h"
+
+#include <d2d1_1.h>
+#include <dxgi1_2.h>
+
+namespace flux {
+
+class SwapChain {
+public:
+    SwapChain(const Device& gpu, HWND window);
+    void resize(UINT width, UINT height);
+    IDXGISurface* surface() const { return surface_.Get(); }
+    void present();
+
+private:
+    Microsoft::WRL::ComPtr<IDXGISwapChain1> chain_;
+    Microsoft::WRL::ComPtr<IDXGISurface> surface_;
+};
+
+class Preview {
+public:
+    Preview(const Device& gpu, HWND window);
+    void draw(ID3D11Texture2D* frame);
+    IDXGISurface* surface() const { return output_.surface(); }
+    void present() { output_.present(); }
+
+private:
+    HWND window_;
+    SwapChain output_;
+    Microsoft::WRL::ComPtr<ID2D1DeviceContext> context_;
+    UINT width_ = 0;
+    UINT height_ = 0;
+};
+
+} // namespace flux

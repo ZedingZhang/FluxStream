@@ -1,0 +1,16 @@
+{
+  "host": {
+    "target": "windows-x64",
+    "msvc": "19.44.35230",
+    "windows_sdk": "10.0.26100.0",
+    "windows_sdk_nuget": "10.0.26100.3916",
+    "cmake": "3.31.6",
+    "ninja": "1.11.1"
+  },
+  "webrtc": {
+    "revision": "9c32e0df59a8c19b7f8d25255da1b9e911fc29fa",
+    "depot_tools_revision": "5155865cca5e79641f6f1c731279a428e2aa1b63",
+    "gn_revision": "3592282f644d1cad80a621d2789de2b6cf6ce16a",
+    "gn_windows_amd64_sha256": "261be2f8e3c9f7110bd4d70bbb30e06faf388a583bb8d8f78c54f46fe521e09d"
+  }
+}

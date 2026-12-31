@@ -26,7 +26,7 @@
 
 ## 当前条件与目标
 
-仓库已包含 C++20 构建预设、Host 与 Viewer 程序入口及基础启动测试。可运行的命令见 [项目首页](../README.md)。其余功能及验证脚本按以下阶段逐步实现。
+仓库已实现 Host 测试画布、WGC 窗口采集和独立预览窗口。Viewer 仍为版本入口。构建命令见[项目首页](../README.md)，第 1 周结果与计时方法见[实测说明](week-01.md)。
 
 首版针对单台 Windows 11 电脑和支持 H.264 硬件编解码的 NVIDIA 显卡。先实现 Win32 测试窗口，设置界面、系统音频和双机功能后置。
 
@@ -56,18 +56,17 @@ FluxStream/
 
 ## 快速验证约定
 
-以下命令在项目根目录的 PowerShell 运行。CMake 与 CTest 命令现已可用，目前仅有程序启动测试。带有 tools/lab.ps1 的命令及各阶段的专项测试为拟建接口，随相应功能逐步实现。实机测试在缺少硬件、没有数据或实际编解码模式不符时应明确报告。
+以下命令在已启用 MSVC x64 的项目根目录 PowerShell 中运行。当前 lab 脚本支持 doctor 与 capture 两种场景。第 2 周以后的命令为开发计划，随相应功能逐步实现。
 
 ```powershell
 cmake --preset win-release
 cmake --build --preset win-release
 ctest --preset win-release --output-on-failure --no-tests=error
-pwsh -File tools/lab.ps1 -Case local-video
-pwsh -File tools/lab.ps1 -Case rtc-interaction
-pwsh -File tools/lab.ps1 -Case quality-final
+pwsh -File tools/lab.ps1 -Case doctor
+pwsh -File tools/lab.ps1 -Case capture
 ```
 
-验证脚本负责启动与关闭自有 Host、Viewer，限制运行时长，将日志和结果保存到 `runs/<run_id>/`。每周工作结束时保存能运行的版本、环境清单和一次基准。自动检查尽量用合成帧在无桌面环境运行。WGC、NVENC 与呈现测试必须在有交互式桌面的实机上跑。
+验证脚本负责启动与关闭测试程序，限制运行时长，将日志和结果保存到 `runs/<run_id>/`。本周只启动 Host 的两个窗口。每周工作结束时保存能运行的版本、环境清单和一次基准。单元测试可以在无桌面环境运行，WGC 与呈现测试需要交互式桌面。
 
 ## 阶段 1 · W01 · 可重复的采集源
 
@@ -84,16 +83,18 @@ pwsh -File tools/lab.ps1 -Case quality-final
 
 ### 自动验证
 
-- [ ] `cmake --preset win-release` 与 `cmake --build --preset win-release` 成功。
-- [ ] `ctest --preset win-release -R "clock|frame_id|scheduler" --no-tests=error` 覆盖时钟单位、帧号校验和 100 Hz 转 60 fps。
+- [x] `cmake --preset win-release` 与 `cmake --build --preset win-release` 成功。
+- [x] `ctest --preset win-release -R "clock|frame_id|scheduler" --no-tests=error` 覆盖时钟单位、帧号校验和 100 Hz 转 60 fps。
 
 ### 自动化场景验收
 
-- [ ] `pwsh -File tools/lab.ps1 -Case capture` 自动录入 3 分钟帧号，执行 10 次尺寸变化，检查恢复后没有旧代次画面，生成预览截图。
+- [x] `pwsh -File tools/lab.ps1 -Case capture` 自动录入 3 分钟帧号，执行 10 次尺寸变化，检查恢复后没有旧代次画面，生成预览截图。
 
 ### 人工验收
 
 - [ ] 将 Host 的独立预览窗口移到源窗口前方，检查没有画中画递归。用 100% 和 150% DPI 检查黑边与裁剪。
+
+实测在 100% 显示缩放下完成。预览窗口遮挡源窗口时未见递归，100% 与 150% 建议矩形的模拟截图均已检查。真实系统 150% 缩放仍待单独核验。
 
 ## 阶段 2 · W02 · 硬编与局部画质验证
 

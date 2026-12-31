@@ -1,7 +1,260 @@
 #include <cstdio>
 
+#ifdef _WIN32
+#include "canvas.h"
+#include "display.h"
+#include "lab.h"
+#include "capture/window_capture.h"
+
+#include <dwmapi.h>
+#include <winrt/base.h>
+#include <algorithm>
+#include <charconv>
+#include <format>
+#include <string_view>
+
+namespace flux {
+
+Micros now_us()
+{
+    static const auto frequency = [] {
+        LARGE_INTEGER f{};
+        winrt::check_bool(QueryPerformanceFrequency(&f));
+        return f.QuadPart;
+    }();
+    LARGE_INTEGER t{};
+    winrt::check_bool(QueryPerformanceCounter(&t));
+    return ticks_to_us(t.QuadPart, frequency);
+}
+
+namespace {
+
+LRESULT CALLBACK procedure(HWND hwnd, UINT message, WPARAM key, LPARAM data)
+{
+    switch (message) {
+    case WM_KEYDOWN:
+        if (key != VK_ESCAPE)
+            break;
+        [[fallthrough]];
+    case WM_CLOSE:
+        PostQuitMessage(0);
+        return 0;
+    case WM_NCHITTEST:
+        if (GetWindowLongW(hwnd, GWL_STYLE) & WS_POPUP)
+            return HTCAPTION;
+        break;
+    case WM_DPICHANGED: {
+        const auto bounds = reinterpret_cast<const RECT*>(data);
+        SetWindowPos(hwnd, nullptr, bounds->left, bounds->top,
+                     bounds->right - bounds->left, bounds->bottom - bounds->top,
+                     SWP_NOACTIVATE | SWP_NOZORDER);
+        return 0;
+    }
+    case WM_ERASEBKGND:
+        return 1;
+    }
+    return DefWindowProcW(hwnd, message, key, data);
+}
+
+struct Window {
+    HWND hwnd;
+    Window(const wchar_t* title, DWORD style, LONG x, LONG y, int w, int h)
+    {
+        hwnd = CreateWindowExW(0, L"FluxStreamWindow", title, style,
+                               x, y, w, h, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (!hwnd)
+            winrt::throw_last_error();
+        const auto corners = DWMWCP_DONOTROUND;
+        DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof(corners));
+    }
+    ~Window() { DestroyWindow(hwnd); }
+};
+
+bool pump()
+{
+    MSG msg{};
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        if (msg.message == WM_QUIT)
+            return false;
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    return true;
+}
+
+int run(const Device& gpu, Readback& readback, Lab* lab)
+{
+    WNDCLASSW wc{};
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpfnWndProc = procedure;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = L"FluxStreamWindow";
+    winrt::check_bool(RegisterClassW(&wc));
+
+    RECT work{};
+    winrt::check_bool(SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0));
+    Window source(L"FluxStream | Source", WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX,
+                  work.left + 24, work.top + 32, 1280, 720);
+    Window output(L"FluxStream | WGC preview   ·   Esc to exit", WS_OVERLAPPEDWINDOW,
+                  std::max(work.left, work.right - 870), std::max(work.top, work.bottom - 550), 846, 508);
+    const auto seed = lab ? lab->seed : 1337U;
+    UINT width = 1280, height = 720;
+    std::uint32_t frame = 0;
+    std::uint8_t epoch = 0;
+    SwapChain input(gpu, source.hwnd);
+    Canvas canvas;
+    Preview preview(gpu, output.hwnd);
+    const auto draw = [&] {
+        canvas.render(input.surface(), ++frame, epoch, seed);
+        if (lab)
+            lab->mark_drawn(frame);
+        input.present();
+    };
+    ShowWindow(source.hwnd, SW_SHOWNOACTIVATE);
+    draw();
+    WindowCapture capture(gpu, source.hwnd);
+    ShowWindow(output.hwnd, SW_SHOWNOACTIVATE);
+    const HANDLE ready = capture.ready();
+    const auto start = now_us();
+    Cadence cadence(start, 30);
+    bool suspended = false;
+    // ContentSize can match before a newly resized swap chain has visible pixels.
+    constexpr Micros transitionLimit = 200'000;
+    Micros awaitingUntil = start + transitionLimit;
+    std::uint32_t firstExpected = frame;
+    while (pump()) {
+        const auto now = now_us();
+        const auto elapsed = now - start;
+        if (lab && elapsed >= lab->duration)
+            return lab->finish(elapsed) ? 0 : 1;
+        if (cadence.due(now)) {
+            if (lab)
+                lab->exercise(source.hwnd, output.hwnd, elapsed);
+            if (IsIconic(source.hwnd) || IsIconic(output.hwnd)) {
+                suspended = true;
+            } else {
+                RECT rect{};
+                winrt::check_bool(GetClientRect(source.hwnd, &rect));
+                if (rect.right > 0 && rect.bottom > 0) {
+                    const bool resized = width != UINT(rect.right) || height != UINT(rect.bottom);
+                    if (resized) {
+                        canvas.reset();
+                        width = rect.right;
+                        height = rect.bottom;
+                        input.resize(width, height);
+                        ++epoch;
+                    }
+                    if (suspended || resized) {
+                        if (suspended)
+                            capture.reset(width, height);
+                        suspended = false;
+                        awaitingUntil = now_us() + transitionLimit;
+                        firstExpected = frame + 1;
+                    }
+                    draw();
+                }
+            }
+        }
+        const auto delay = std::max<Micros>(0, cadence.deadline() - now_us());
+        const DWORD status = MsgWaitForMultipleObjectsEx(1, &ready, static_cast<DWORD>((delay + 999) / 1000),
+                                                         QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (status == WAIT_FAILED)
+            winrt::throw_last_error();
+        if (status != WAIT_OBJECT_0 || suspended || IsIconic(source.hwnd) || IsIconic(output.hwnd))
+            continue;
+        if (!capture.acquire(width, height))
+            continue;
+        const auto received = now_us();
+        if (lab || awaitingUntil) {
+            const auto sample = readback.marker(capture.texture());
+            if (sample.transition_blank(received, awaitingUntil)) {
+                if (lab)
+                    ++lab->transitionBlanks;
+                continue;
+            }
+            if (lab) {
+                if (!lab->accept(capture.texture(), sample.value, epoch, frame))
+                    continue;
+            } else {
+                if (!sample.value)
+                    throw std::runtime_error("Invalid canvas marker during capture transition");
+                if (sample.value->epoch != epoch || sample.value->frame < firstExpected)
+                    continue;
+            }
+            awaitingUntil = 0;
+        }
+        preview.draw(capture.texture());
+        if (lab)
+            lab->snapshot(preview.surface());
+        const auto submitted = now_us();
+        preview.present();
+        if (lab)
+            lab->record(width, height, epoch, capture.timestamp(), received, submitted);
+    }
+    return lab ? 2 : 0;
+}
+
+unsigned number(std::wstring_view text)
+{
+    const auto digits = winrt::to_string(text);
+    unsigned result{};
+    const auto last = digits.data() + digits.size();
+    const auto parsed = std::from_chars(digits.data(), last, result);
+    if (parsed.ec != std::errc{} || parsed.ptr != last)
+        throw std::invalid_argument("Expected an unsigned integer");
+    return result;
+}
+
+} // namespace
+} // namespace flux
+
+int wmain(int argc, wchar_t** argv)
+{
+    using namespace flux;
+    const std::wstring_view command = argc > 1 ? argv[1] : L"";
+    if (command == L"--version") {
+        std::puts("FluxStream Host " FLUXSTREAM_VERSION);
+        return 0;
+    }
+    if (argc != 1 && !(argc == 2 && command == L"--diagnose") &&
+        !((argc == 5 || argc == 6) && command == L"--capture-test")) {
+        std::puts("Host [--version | --diagnose | --capture-test SECONDS DIRECTORY SEED [RESIZES]]");
+        return command == L"--help" ? 0 : 2;
+    }
+    try {
+        winrt::check_bool(SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2));
+        winrt::init_apartment(winrt::apartment_type::multi_threaded);
+        const auto gpu = create_device();
+        const bool supported = WindowCapture::supported();
+        if (command == L"--diagnose") {
+            print_diagnostics(gpu, supported);
+            return 0;
+        }
+        if (!supported)
+            throw std::runtime_error("Windows Graphics Capture is unavailable");
+        Readback readback(gpu);
+        if (command == L"--capture-test") {
+            const auto seconds = number(argv[2]);
+            if (seconds < 15 || seconds > 600)
+                throw std::invalid_argument("Duration must be in [15, 600] seconds");
+            const auto resizes = argc == 6 ? number(argv[5]) : 10u;
+            if (resizes < 10 || resizes > 120 || resizes > seconds * 5)
+                throw std::invalid_argument("Choose 10 to 120 resizes and allow at least 0.2 s per resize");
+            Lab lab(readback, argv[3], seconds, number(argv[4]), resizes);
+            return run(gpu, readback, &lab);
+        }
+        return run(gpu, readback, nullptr);
+    } catch (const winrt::hresult_error& error) {
+        std::fprintf(stderr, "Host HRESULT 0x%08X: %s\n", static_cast<unsigned>(error.code()),
+                     winrt::to_string(error.message()).c_str());
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "Host: %s\n", error.what());
+    }
+    return 1;
+}
+#else
 int main()
 {
-    std::puts("FluxStream Host " FLUXSTREAM_VERSION);
-    return 0;
+    std::puts("FluxStream Host " FLUXSTREAM_VERSION " (capture requires Windows)");
 }
+#endif

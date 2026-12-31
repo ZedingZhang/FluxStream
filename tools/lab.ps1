@@ -1,0 +1,214 @@
+#requires -Version 7.2
+[CmdletBinding()]
+param(
+    [ValidateSet('doctor', 'capture')] [string]$Case = 'doctor',
+    [ValidateRange(15, 600)] [int]$Seconds = 180,
+    [ValidateRange(10, 120)] [int]$ResizeCount = 10,
+    [uint32]$Seed = 1337
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$preset = 'win-release'
+$build = Join-Path $root "out/build/$preset"
+$hostExe = Join-Path $build 'Host.exe'
+
+function Invoke-LabProcess([string]$File, [string[]]$Arguments, [int]$Timeout = 15) {
+    $process = [Diagnostics.Process]::new()
+    try {
+        $start = $process.StartInfo
+        $start.FileName = $File
+        $start.WorkingDirectory = $root
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.RedirectStandardOutput = $start.RedirectStandardError = $true
+        $start.StandardOutputEncoding = $start.StandardErrorEncoding = [Text.Encoding]::UTF8
+        foreach ($arg in $Arguments) { $start.ArgumentList.Add($arg) }
+        if (!$process.Start()) { throw "Cannot start $File" }
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        if (!$process.WaitForExit($Timeout * 1000)) {
+            $process.Kill()
+            throw "$File exceeded $Timeout seconds"
+        }
+        if ($process.ExitCode -ne 0) { throw "$File exited $($process.ExitCode): $($stderr.Result)" }
+        $stdout.Result.Trim()
+    } finally {
+        $process.Dispose()
+    }
+}
+
+function Get-LabTool([string]$Name, [string]$Cached, [string]$Flag, [string[]]$Fallback) {
+    $commands = Get-Command "$Name.exe" -CommandType Application -All -ErrorAction SilentlyContinue
+    $paths = @($Cached) + @($commands | ForEach-Object Source) + @($Fallback)
+    foreach ($candidate in $paths) {
+        if (!$candidate -or $candidate -match '[/\\]Microsoft[/\\]WindowsApps[/\\]') { continue }
+        $file = Get-Item -Path $candidate -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (!$file) { continue }
+        $version = $file.VersionInfo.FileVersion
+        if ($Flag) {
+            try { $version = ((Invoke-LabProcess $file.FullName @($Flag) 5) -split '\r?\n')[0] }
+            catch { Write-Warning $_.Exception.Message }
+        }
+        return @{ path = $file.FullName; version = $version }
+    }
+    return $null
+}
+
+function Get-LabFonts {
+    Add-Type -AssemblyName PresentationCore
+    foreach ($name in 'seguisb.ttf', 'msyh.ttc', 'consola.ttf') {
+        $file = Join-Path $env:WINDIR "Fonts/$name"
+        $font = [ordered]@{ file = $name; version = $null; sha256 = $null }
+        if (Test-Path -LiteralPath $file) {
+            $font.sha256 = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+            $font.version = [Windows.Media.GlyphTypeface]::new([uri]$file).Version
+        }
+        $font
+    }
+}
+
+function Test-LabLayout($Image, [string]$Name, [bool]$Narrow) {
+    # Check the bottom color bar after both the canvas and preview aspect fits.
+    $bitmap = [Windows.Media.Imaging.FormatConvertedBitmap]::new(
+        $Image, [Windows.Media.PixelFormats]::Bgra32, $null, 0)
+    $w, $h = $bitmap.PixelWidth, $bitmap.PixelHeight
+    $scale = [Math]::Min($w / 1280, $h / 720)
+    if ($Narrow) { $scale = [Math]::Min($w / 960, $h / 720) * 0.75 }
+    $pixels = [byte[]]::new($w * $h * 4)
+    $bitmap.CopyPixels($pixels, $w * 4, 0)
+    $y = [int]($h / 2 + (691 - 360) * $scale)
+    foreach ($index in 0, 2, 5) {
+        $x = [int]($w / 2 + (141 + 30 * $index - 640) * $scale)
+        $offset = ($y * $w + $x) * 4
+        $b, $g, $r = $pixels[$offset..($offset + 2)]
+        if (($index -eq 0 -and ($b -lt 210 -or $g -lt 210 -or $r -lt 210)) -or
+            ($index -eq 2 -and ($b -lt 210 -or $g -lt 210 -or $r -gt 45)) -or
+            ($index -eq 5 -and ($b -gt 45 -or $g -gt 45 -or $r -lt 210))) {
+            throw "Color swatch $index missing or misplaced in $Name"
+        }
+    }
+}
+
+function Test-LabCapture([string]$Directory) {
+    $summary = Get-Content -LiteralPath "$Directory/summary.json" -Raw | ConvertFrom-Json
+    foreach ($key in 'frames','resizes','restores','restored_us','stale_presented','crc_errors','transition_blanks','elapsed_ms','overlap_frames','seed') {
+        if ($summary.$key -isnot [long] -or $summary.$key -lt 0) { throw "Invalid summary field: $key" }
+    }
+    if ($summary.seed -ne $Seed -or $summary.resizes -ne $ResizeCount -or $summary.restores -lt 1 -or
+        !$summary.overlap_frames -or $summary.stale_presented -or $summary.crc_errors) {
+        throw "Capture checks failed: $($summary | ConvertTo-Json -Compress)"
+    }
+    $elapsed = $summary.elapsed_ms / 1000
+    if ($elapsed -lt $Seconds * 0.95 -or $elapsed -gt $Seconds + 5 -or
+        $summary.frames -lt 24 * [Math]::Max([double]$Seconds, $elapsed)) {
+        throw "Invalid duration or rate: $($summary.frames) frames in $elapsed seconds"
+    }
+    $rows = @(Import-Csv -LiteralPath "$Directory/frames.csv")
+    if ($rows.Count -ne $summary.frames) { throw 'Frame count disagrees with summary' }
+    $previous = $epoch = $lastTime = $lastSource = -1
+    $size = ''
+    foreach ($row in $rows) {
+        foreach ($key in 'frame','epoch','width','height','source_us','wgc_us','received_us','present_us') {
+            if ($row.$key -notmatch '^\d+$') { throw "Invalid CSV field: $key" }
+        }
+        $number, $layout = [long]$row.frame, [int]$row.epoch
+        $source, $received, $present = [long]$row.source_us, [long]$row.received_us, [long]$row.present_us
+        $newSize = "$($row.width)x$($row.height)"
+        $expectedSize = if ($layout % 2) { '960x720' } else { '1280x720' }
+        if ($number -le $previous -or $layout -lt $epoch -or $layout -gt $epoch + 1 -or
+            (($layout -ne $epoch) -ne ($size -ne $newSize)) -or
+            $newSize -ne $expectedSize -or
+            ($present -ge $summary.restored_us -and $source -lt $summary.restored_us) -or
+            $source -lt $lastSource -or $source -gt $received -or $received -gt $present -or $present -lt $lastTime) {
+            throw "Invalid frame, layout or timing at frame $number"
+        }
+        $previous, $epoch, $lastTime, $lastSource, $size = $number, $layout, $present, $source, $newSize
+    }
+    $span = ($lastTime - [long]$rows[0].present_us) / 1e6
+    if ($epoch -ne $ResizeCount -or $span -lt 0.9 * $Seconds -or $span -gt $elapsed + 1 -or
+        $summary.restored_us -le [long]$rows[0].present_us -or $lastSource -lt $summary.restored_us) {
+        throw "Incomplete capture: last epoch $epoch, span $span s"
+    }
+    foreach ($name in 'preview','overlap','layout-96-wide','layout-96-narrow','layout-144-wide','layout-144-narrow') {
+        $image = [Windows.Media.Imaging.BitmapFrame]::Create([uri]"$Directory/$name.png")
+        if (!$image.PixelWidth -or !$image.PixelHeight) { throw "Invalid $name screenshot" }
+        $narrow = $name -like '*-narrow'
+        if ($name -in 'preview','overlap') {
+            $text = if ($name -eq 'preview') { 'source' } else { 'overlap' }
+            $header = Get-Content -LiteralPath "$Directory/$text.txt" -TotalCount 1
+            if (!$header -or $header -notmatch '\bEPOCH (\d+)\b') { throw "Missing layout in $text.txt" }
+            $narrow = [int]$Matches[1] % 2 -eq 1
+        }
+        Test-LabLayout $image $name $narrow
+        if ($name -match '^layout-(\d+)-') {
+            $scale = [int]$Matches[1] / 96
+            if ($image.PixelWidth -ne 800 * $scale -or $image.PixelHeight -ne 450 * $scale) {
+                throw "Unexpected preview size for $name"
+            }
+        }
+    }
+    # Percentiles use nearest rank on each matched frame, with no clock clamping.
+    $delay = @($rows | ForEach-Object {
+        ([long]$_.present_us - [long]$_.source_us) / 1000
+    } | Sort-Object)
+    $metrics = [ordered]@{
+        fps = [Math]::Round($rows.Count / $elapsed, 3)
+        source_to_preview_ms = [ordered]@{
+            p50 = $delay[[Math]::Ceiling($rows.Count * 0.50) - 1]
+            p95 = $delay[[Math]::Ceiling($rows.Count * 0.95) - 1]
+            p99 = $delay[[Math]::Ceiling($rows.Count * 0.99) - 1]
+        }
+    }
+    $metrics | ConvertTo-Json | Set-Content -LiteralPath "$Directory/metrics.json" -Encoding utf8
+    Write-Host "Capture passed: $($rows.Count) frames in $elapsed s, $($metrics.fps) fps, $Directory/preview.png"
+}
+
+if (!(Test-Path -LiteralPath $hostExe)) { throw "Build $preset first. Missing $hostExe" }
+$runId = '{0:yyyyMMdd-HHmmss}-{1}-{2}' -f [datetime]::UtcNow, $Case, [guid]::NewGuid().ToString('N')
+$runDir = (New-Item -ItemType Directory -Path "$root/runs/$runId").FullName
+Write-Host "Run directory: $runDir"
+
+# Inspect the build cache as data. Never source a machine-local environment script.
+$cache = @{}
+if (Test-Path -LiteralPath "$build/CMakeCache.txt") {
+    foreach ($line in Get-Content -LiteralPath "$build/CMakeCache.txt") {
+        if ($line -match '^(CMAKE_\w+):\w+=(.*)$') { $cache[$Matches[1]] = $Matches[2] }
+    }
+}
+$tools = [ordered]@{
+    msvc   = Get-LabTool cl $cache['CMAKE_CXX_COMPILER']
+    sdk_rc = Get-LabTool rc $cache['CMAKE_RC_COMPILER']
+    cmake  = Get-LabTool cmake $cache['CMAKE_COMMAND']
+    ninja  = Get-LabTool ninja $cache['CMAKE_MAKE_PROGRAM'] '--version'
+    python = Get-LabTool python -Flag '--version' -Fallback @(
+        "$env:LOCALAPPDATA/Programs/Python/Python*/python.exe", "$env:ProgramFiles/Python*/python.exe")
+    ffmpeg = Get-LabTool ffmpeg -Flag '-version' -Fallback @(
+        "$env:SystemDrive/ffmpeg/bin/ffmpeg.exe", "$env:ProgramFiles/ffmpeg/bin/ffmpeg.exe")
+    nvcc   = Get-LabTool nvcc -Fallback @("$env:ProgramFiles/NVIDIA GPU Computing Toolkit/CUDA/v*/bin/nvcc.exe")
+    git    = Get-LabTool git -Flag '--version'
+}
+$git = @{ revision = $null; dirty = $null }
+if ($tools.git -and (Test-Path -LiteralPath "$root/.git")) {
+    $git.revision = Invoke-LabProcess $tools.git.path @('rev-parse', 'HEAD')
+    $git.dirty = [bool](Invoke-LabProcess $tools.git.path @('status', '--porcelain'))
+}
+$gpu = Invoke-LabProcess $hostExe @('--diagnose') | ConvertFrom-Json
+$manifest = [ordered]@{
+    run_id = $runId; case = $Case; seconds = $Seconds; seed = $Seed; resize_count = $ResizeCount
+    preset = $preset; build_type = $cache['CMAKE_BUILD_TYPE']; git = $git
+    host_sha256 = (Get-FileHash -LiteralPath $hostExe).Hash
+    free_bytes = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($root)).AvailableFreeSpace
+    os = Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber, OSArchitecture
+    graphics_drivers = @(Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion)
+    gpu = $gpu; fonts = @(Get-LabFonts); tools = $tools
+    dependencies = Get-Content -LiteralPath "$root/deps.lock.json" -Raw | ConvertFrom-Json
+}
+$manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$runDir/manifest.json" -Encoding utf8
+Write-Host "GPU: $($gpu | ConvertTo-Json -Compress)"
+if ($Case -eq 'capture') {
+    if (!$gpu.wgc_supported) { throw 'Windows Graphics Capture unavailable' }
+    Invoke-LabProcess $hostExe @('--capture-test', $Seconds, $runDir, $Seed, $ResizeCount) ($Seconds + 30)
+    Test-LabCapture $runDir
+}

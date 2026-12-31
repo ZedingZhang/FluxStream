@@ -1,0 +1,23 @@
+# Small isolated source check. The real PeerConnection uses upstream's GN graph.
+toolchain("msvc_windows") {
+  tool("cxx") {
+    depsformat = "msvc"
+    command = "cl /nologo /std:c++20 /O2 /EHsc /I.. /showIncludes /c {{source}} /Fo{{output}}"
+    outputs = [ "{{source_out_dir}}/{{source_name_part}}.obj" ]
+  }
+
+  tool("link") {
+    command = "link /nologo {{inputs}} /out:{{output}}"
+    outputs = [ "{{root_out_dir}}/{{target_output_name}}{{output_extension}}" ]
+    default_output_extension = ".exe"
+  }
+}
+
+executable("rtc_probe") {
+  sources = [
+    "modules/rtp_rtcp/source/byte_io.h",
+    "probe.cc",
+    "rtc_base/numerics/exp_filter.cc",
+    "rtc_base/numerics/exp_filter.h",
+  ]
+}
