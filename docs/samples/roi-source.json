@@ -1,0 +1,58 @@
+{
+  "overall": {
+    "errors": 72,
+    "characters": 12503,
+    "critical_errors": 1,
+    "critical": 2712,
+    "cer": 0.0057586179316963925,
+    "ssim": 1.0,
+    "text_mse": 0.0,
+    "samples": 120
+  },
+  "categories": [
+    {
+      "category": "cad",
+      "errors": 68,
+      "characters": 1617,
+      "critical_errors": 0,
+      "critical": 809,
+      "cer": 0.042053184910327765,
+      "ssim": 1.0,
+      "text_mse": 0.0,
+      "samples": 24
+    },
+    {
+      "category": "code",
+      "errors": 0,
+      "characters": 3236,
+      "critical_errors": 0,
+      "critical": 1383,
+      "cer": 0.0,
+      "ssim": 1.0,
+      "text_mse": 0.0,
+      "samples": 24
+    },
+    {
+      "category": "mixed",
+      "errors": 1,
+      "characters": 3042,
+      "critical_errors": 1,
+      "critical": 396,
+      "cer": 0.0003287310979618672,
+      "ssim": 1.0,
+      "text_mse": 0.0,
+      "samples": 24
+    },
+    {
+      "category": "zh",
+      "errors": 3,
+      "characters": 4608,
+      "critical_errors": 0,
+      "critical": 124,
+      "cer": 0.0006510416666666666,
+      "ssim": 1.0,
+      "text_mse": 0.0,
+      "samples": 48
+    }
+  ]
+}

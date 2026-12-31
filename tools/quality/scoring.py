@@ -21,7 +21,7 @@ def sharpen(y):
     return np.clip(cv2.addWeighted(y, 1.5, blur, -0.5, 0), 16, 235)
 
 
-def measure(run, folder, samples, recognizer, *, stream=None, decoded=None):
+def measure(run, folder, samples, recognizer, *, stream=None, decoded=None, top=TOP):
     """Ground truth comes from the renderer, including the uncompressed control."""
     refs = run / "reference"
     frames, details = [], []
@@ -38,7 +38,7 @@ def measure(run, folder, samples, recognizer, *, stream=None, decoded=None):
                 y = sharpen(load_y(frame_path(decoded, frame)))
             save_y(frame_path(folder, frame), y)
             boxes = sample["boxes"]
-            ssim = background_ssim(original, y, boxes, TOP)
+            ssim = background_ssim(original, y, boxes, top)
             pixels = text_mask(original.shape, boxes)
             mse = cv2.norm(original, y, cv2.NORM_L2SQR, mask=pixels) / cv2.countNonZero(pixels)
         crops = [y[top:bottom, left:right] for left, top, right, bottom, _ in sample["lines"]]
@@ -79,7 +79,7 @@ def by_scene(rows):
     return [dict(category=key[0], motion=key[1], **aggregate(group)) for key, group in groups.items()]
 
 
-def evaluate(run, ffmpeg, preset, frames, samples, trials, recognizer):
+def evaluate(run, ffmpeg, preset, frames, samples, trials, recognizer, *, top=TOP):
     """Decode every trial. Only reuse OCR and SSIM for byte-identical sampled Y."""
     cache = {}
     for trial in trials:
@@ -90,7 +90,7 @@ def evaluate(run, ffmpeg, preset, frames, samples, trials, recognizer):
         signature = info["sample_sha256"]
         if signature not in cache:
             with path.open("rb") as raw:
-                rows = measure(run, folder, samples, recognizer, stream=raw)
+                rows = measure(run, folder, samples, recognizer, stream=raw, top=top)
             cache[signature] = (trial["trial"], rows)
         score_id, rows = cache[signature]
         trial.update(info, scores_from=score_id, **aggregate(rows))

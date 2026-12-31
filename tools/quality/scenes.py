@@ -213,12 +213,12 @@ class Document:
         return y, uv, sorted(labels, key=lambda row: (row[1], row[0]))
 
 
-def sample_truth(labels, config, ordinal):
+def sample_truth(labels, config, ordinal, *, top=TOP, bottom=TOP+PAGE_H):
     """Pick lines by position alone, before OCR or encoding. Exclude clipped edges."""
     px, py = config["crop_padding"]
     count = config["lines_per_sample"]
     complete = [(x0-px, y0-py, x1+px, y1+py, text) for x0, y0, x1, y1, text in labels
-                if y0 >= TOP+py and y1+py <= TOP+PAGE_H]
+                if y0 >= top+py and y1+py <= bottom]
     if len(complete) < count:
         raise ValueError("Too few complete lines")
     phase = ((ordinal * 7) % 13 + .5) / 13

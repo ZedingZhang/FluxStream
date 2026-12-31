@@ -25,9 +25,9 @@ std::ifstream open_input(const fs::path& path, std::uint64_t expected)
 
 void quality_encode(const fs::path& directory, std::wstring_view mode, unsigned bitrate, unsigned frames)
 {
-    const bool mapped = mode == L"sobel" || mode == L"oracle";
+    const bool mapped = mode == L"sobel" || mode == L"oracle" || mode == L"roi";
     if (!mapped && mode != L"plain" && mode != L"aq")
-        throw std::invalid_argument("Expected plain, aq, sobel or oracle");
+        throw std::invalid_argument("Expected plain, aq, sobel, oracle or roi");
     if (bitrate < 500'000 || bitrate > 8'000'000 || !frames)
         throw std::invalid_argument("Expected 500000 to 8000000 bps and a positive frame count");
     if (!fs::is_directory(directory))
@@ -45,7 +45,7 @@ void quality_encode(const fs::path& directory, std::wstring_view mode, unsigned 
     std::ifstream maps;
     std::array<std::int8_t, blocks> qp{};
     if (mapped) {
-        maps = open_input(root / (mode == L"sobel" ? "sobel.qp" : "oracle.qp"), std::uint64_t{frames} * blocks);
+        maps = open_input(root / (std::wstring(mode) + L".qp"), std::uint64_t{frames} * blocks);
         for (unsigned i = 0; i < frames; ++i) {
             maps.read(reinterpret_cast<char*>(qp.data()), qp.size());
             if (std::any_of(qp.begin(), qp.end(), [](auto d) { return d < -51 || d > 0; }))

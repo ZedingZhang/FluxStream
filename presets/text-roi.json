@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "seed": 91267,
+  "fps": 30,
+  "clip_seconds": 10,
+  "sample_step": 10,
+  "train": {
+    "layouts": 1400,
+    "clips": 21,
+    "groups": [
+      ["zh", "notes", "maintenance-notes", "msyh.ttc"],
+      ["code", "editor", "image-ops", "consola.ttf"],
+      ["cad", "bearings", "bearing-sizes", "arial.ttf"],
+      ["mixed", "dashboard", "power-status", "segoeui.ttf"],
+      ["zh", "ledger", "parts-register", "simhei.ttf"],
+      ["code", "terminal", "build-output", "lucon.ttf"],
+      ["cad", "sections", "pipe-sections", "calibri.ttf"],
+      ["mixed", "meters", "rack-readings", "verdana.ttf"]
+    ]
+  },
+  "validation": {
+    "layouts": 300,
+    "clips": 5,
+    "groups": [
+      ["zh", "checklist", "repair-list", "simkai.ttf"],
+      ["code", "diff", "revision-list", "trebuc.ttf"],
+      ["cad", "flanges", "flange-section", "times.ttf"],
+      ["mixed", "spectrum", "frequency-trace", "georgia.ttf"]
+    ]
+  },
+  "test": {
+    "layouts": 300,
+    "clips": 4,
+    "groups": [
+      ["zh", "dispatch-sheet", "work-orders", "simsun.ttc"],
+      ["code", "debug-watch", "grid-search", "cour.ttf"],
+      ["cad", "housing-section", "bearing-plan", "tahoma.ttf"],
+      ["mixed", "warehouse-map", "stock-history", "Deng.ttf"]
+    ]
+  }
+}

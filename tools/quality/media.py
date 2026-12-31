@@ -120,7 +120,7 @@ def encode(host, folder, mode, bps, frames):
     stream = folder / "video.h264"
     expected = {"bitrate": bps, "input_format": "NV12", "fps": 30, "gop": 60,
                 "spatial_aq": mode == "aq", "aq_strength": 8 if mode == "aq" else 0,
-                "qp_map": mode in ("sobel", "oracle"), "h264": True, "high": True, "p3": True,
+                "qp_map": mode in ("sobel", "oracle", "roi"), "h264": True, "high": True, "p3": True,
                 "vbv_bits": 2 * bps // 30}
     if (any(config[k] != v for k, v in expected.items()) or output["cpu_frame_readbacks"]
             or output["submitted"] != len(frames) or output["emitted"] != len(frames)
@@ -150,10 +150,10 @@ def encode(host, folder, mode, bps, frames):
                 mean_qp=sum(measured) / len(measured), video_sha256=digest(stream))
 
 
-def encode_trials(host, run, preset, frames):
+def encode_trials(host, run, preset, frames, *, methods=None):
     """Feedback depends only on byte counts. Freeze each setting after its first trial."""
     root = run / "streams"
-    names = variants(preset)
+    names = variants(preset) if methods is None else methods
     trials, attempts = [], []
     for target in preset["targets_bps"]:
         settings = {}
@@ -163,7 +163,9 @@ def encode_trials(host, run, preset, frames):
             for name in order[start:] + order[:start]:
                 mode, delta = names[name]
                 if delta:
-                    mask = np.fromfile(root / f"{mode}.mask", dtype=np.int8)
+                    # A learned method can have several area caps, e.g. roi-720-3.
+                    mask_name = name.removesuffix(str(delta))
+                    mask = np.fromfile(root / f"{mask_name}.mask", dtype=np.int8)
                     (mask * delta).tofile(root / f"{mode}.qp")
                 bps = settings.get(name, target)
                 # Retain unsuccessful calibration streams, never select on OCR.

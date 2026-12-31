@@ -1,0 +1,1322 @@
+[
+  {
+    "category": "zh",
+    "motion": "still",
+    "frame": 1803,
+    "line": 4,
+    "rect": [
+      50,
+      621,
+      201,
+      640
+    ],
+    "truth": "检查第96号外壳连接可靠",
+    "ocr": {
+      "reference": {
+        "frame": 1803,
+        "line": 4,
+        "truth": "检查第96号外壳连接可靠",
+        "prediction": "检查第96号外壳连接可靠",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 1803,
+        "line": 4,
+        "truth": "检查第96号外壳连接可靠",
+        "prediction": "检6号",
+        "errors": 9,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 1803,
+        "line": 4,
+        "truth": "检查第96号外壳连接可靠",
+        "prediction": "检平94号作",
+        "errors": 9,
+        "critical_errors": 0
+      },
+      "sobel-1200-5": {
+        "frame": 1803,
+        "line": 4,
+        "truth": "检查第96号外壳连接可靠",
+        "prediction": "壹第96号个点接可",
+        "errors": 6,
+        "critical_errors": 0
+      },
+      "roi-1200-5": {
+        "frame": 1803,
+        "line": 4,
+        "truth": "检查第96号外壳连接可靠",
+        "prediction": "检查第96号外壳连接可靠",
+        "errors": 0,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "zh",
+    "motion": "still",
+    "frame": 366,
+    "line": 1,
+    "rect": [
+      978,
+      140,
+      1194,
+      164
+    ],
+    "truth": "检查第83号接口位置正确",
+    "ocr": {
+      "reference": {
+        "frame": 366,
+        "line": 1,
+        "truth": "检查第83号接口位置正确",
+        "prediction": "检查第83号接口位置正确",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 366,
+        "line": 1,
+        "truth": "检查第83号接口位置正确",
+        "prediction": "检查第83号接口位置正确",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 366,
+        "line": 1,
+        "truth": "检查第83号接口位置正确",
+        "prediction": "检查第83号接日位置正确",
+        "errors": 1,
+        "critical_errors": 0
+      },
+      "sobel-1200-5": {
+        "frame": 366,
+        "line": 1,
+        "truth": "检查第83号接口位置正确",
+        "prediction": "检查第83号接口位置正确",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "roi-1200-5": {
+        "frame": 366,
+        "line": 1,
+        "truth": "检查第83号接口位置正确",
+        "prediction": "检查第83号接口位置正确",
+        "errors": 0,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "zh",
+    "motion": "scroll",
+    "frame": 1861,
+    "line": 1,
+    "rect": [
+      50,
+      278,
+      223,
+      299
+    ],
+    "truth": "检查第40号开关连接可靠",
+    "ocr": {
+      "reference": {
+        "frame": 1861,
+        "line": 1,
+        "truth": "检查第40号开关连接可靠",
+        "prediction": "检查第40号开关连接可靠",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 1861,
+        "line": 1,
+        "truth": "检查第40号开关连接可靠",
+        "prediction": "从开化行卡",
+        "errors": 11,
+        "critical_errors": 1
+      },
+      "aq": {
+        "frame": 1861,
+        "line": 1,
+        "truth": "检查第40号开关连接可靠",
+        "prediction": "所自币0元",
+        "errors": 11,
+        "critical_errors": 0
+      },
+      "sobel-1200-5": {
+        "frame": 1861,
+        "line": 1,
+        "truth": "检查第40号开关连接可靠",
+        "prediction": "从心人",
+        "errors": 12,
+        "critical_errors": 1
+      },
+      "roi-1200-5": {
+        "frame": 1861,
+        "line": 1,
+        "truth": "检查第40号开关连接可靠",
+        "prediction": "推查第40号异关连接可靠",
+        "errors": 2,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "zh",
+    "motion": "scroll",
+    "frame": 424,
+    "line": 0,
+    "rect": [
+      978,
+      38,
+      1205,
+      63
+    ],
+    "truth": "检查第22号接口表面干净",
+    "ocr": {
+      "reference": {
+        "frame": 424,
+        "line": 0,
+        "truth": "检查第22号接口表面干净",
+        "prediction": "检查第22号接口表面干净",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 424,
+        "line": 0,
+        "truth": "检查第22号接口表面干净",
+        "prediction": "检查第22号接口表面干净",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 424,
+        "line": 0,
+        "truth": "检查第22号接口表面干净",
+        "prediction": "检查第22号接口表面干净",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "sobel-1200-5": {
+        "frame": 424,
+        "line": 0,
+        "truth": "检查第22号接口表面干净",
+        "prediction": "检查第22号接口表面干净",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "roi-1200-5": {
+        "frame": 424,
+        "line": 0,
+        "truth": "检查第22号接口表面干净",
+        "prediction": "检查第22号接口表面干净",
+        "errors": 0,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "zh",
+    "motion": "scroll",
+    "frame": 2050,
+    "line": 2,
+    "rect": [
+      50,
+      328,
+      201,
+      347
+    ],
+    "truth": "检查第89号外壳状态正常",
+    "ocr": {
+      "reference": {
+        "frame": 2050,
+        "line": 2,
+        "truth": "检查第89号外壳状态正常",
+        "prediction": "检查第89号外壳状态正常",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 2050,
+        "line": 2,
+        "truth": "检查第89号外壳状态正常",
+        "prediction": "业单的号收志止",
+        "errors": 11,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 2050,
+        "line": 2,
+        "truth": "检查第89号外壳状态正常",
+        "prediction": "临业9号正",
+        "errors": 9,
+        "critical_errors": 0
+      },
+      "sobel-1200-5": {
+        "frame": 2050,
+        "line": 2,
+        "truth": "检查第89号外壳状态正常",
+        "prediction": "查前89号作正",
+        "errors": 7,
+        "critical_errors": 0
+      },
+      "roi-1200-5": {
+        "frame": 2050,
+        "line": 2,
+        "truth": "检查第89号外壳状态正常",
+        "prediction": "检查第89号外壳状态正常",
+        "errors": 0,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "zh",
+    "motion": "scroll",
+    "frame": 446,
+    "line": 0,
+    "rect": [
+      514,
+      120,
+      763,
+      147
+    ],
+    "truth": "检查第79号开关连接可靠",
+    "ocr": {
+      "reference": {
+        "frame": 446,
+        "line": 0,
+        "truth": "检查第79号开关连接可靠",
+        "prediction": "检查第79号开关连接可靠",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 446,
+        "line": 0,
+        "truth": "检查第79号开关连接可靠",
+        "prediction": "检查第79号开关连接可靠",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 446,
+        "line": 0,
+        "truth": "检查第79号开关连接可靠",
+        "prediction": "检查第79号开关连接可靠",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "sobel-1200-5": {
+        "frame": 446,
+        "line": 0,
+        "truth": "检查第79号开关连接可靠",
+        "prediction": "检查第79号开关连接可靠",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "roi-1200-5": {
+        "frame": 446,
+        "line": 0,
+        "truth": "检查第79号开关连接可靠",
+        "prediction": "检查第79号开关连接可靠",
+        "errors": 0,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "code",
+    "motion": "still",
+    "frame": 729,
+    "line": 0,
+    "rect": [
+      1220,
+      136,
+      1365,
+      159
+    ],
+    "truth": "offset[8]=902.50;",
+    "ocr": {
+      "reference": {
+        "frame": 729,
+        "line": 0,
+        "truth": "offset[8]=902.50;",
+        "prediction": "offset[8]=902.50;",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 729,
+        "line": 0,
+        "truth": "offset[8]=902.50;",
+        "prediction": "offset[8]=902.50;",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 729,
+        "line": 0,
+        "truth": "offset[8]=902.50;",
+        "prediction": "offset[8]=902.50;",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "sobel-1200-5": {
+        "frame": 729,
+        "line": 0,
+        "truth": "offset[8]=902.50;",
+        "prediction": "offset[8]=902.50;",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "roi-1200-5": {
+        "frame": 729,
+        "line": 0,
+        "truth": "offset[8]=902.50;",
+        "prediction": "offset[8]=902.50;",
+        "errors": 0,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "code",
+    "motion": "still",
+    "frame": 736,
+    "line": 4,
+    "rect": [
+      496,
+      602,
+      636,
+      623
+    ],
+    "truth": "angle[10]=-953.50;",
+    "ocr": {
+      "reference": {
+        "frame": 736,
+        "line": 4,
+        "truth": "angle[10]=-953.50;",
+        "prediction": "angle[10]=-953.50;",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 736,
+        "line": 4,
+        "truth": "angle[10]=-953.50;",
+        "prediction": "angle[10]=-953.50;",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 736,
+        "line": 4,
+        "truth": "angle[10]=-953.50;",
+        "prediction": "angle[10]=-953.50;",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "sobel-1200-5": {
+        "frame": 736,
+        "line": 4,
+        "truth": "angle[10]=-953.50;",
+        "prediction": "angle[10]=-953.50;",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "roi-1200-5": {
+        "frame": 736,
+        "line": 4,
+        "truth": "angle[10]=-953.50;",
+        "prediction": "angie[10]=-953.50;",
+        "errors": 1,
+        "critical_errors": 1
+      }
+    }
+  },
+  {
+    "category": "code",
+    "motion": "scroll",
+    "frame": 961,
+    "line": 2,
+    "rect": [
+      496,
+      342,
+      619,
+      363
+    ],
+    "truth": "gain[2]=-407.50;",
+    "ocr": {
+      "reference": {
+        "frame": 961,
+        "line": 2,
+        "truth": "gain[2]=-407.50;",
+        "prediction": "gain[2]=-407.50;",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 961,
+        "line": 2,
+        "truth": "gain[2]=-407.50;",
+        "prediction": "50",
+        "errors": 14,
+        "critical_errors": 6
+      },
+      "aq": {
+        "frame": 961,
+        "line": 2,
+        "truth": "gain[2]=-407.50;",
+        "prediction": "20",
+        "errors": 14,
+        "critical_errors": 6
+      },
+      "sobel-1200-5": {
+        "frame": 961,
+        "line": 2,
+        "truth": "gain[2]=-407.50;",
+        "prediction": "|50",
+        "errors": 14,
+        "critical_errors": 6
+      },
+      "roi-1200-5": {
+        "frame": 961,
+        "line": 2,
+        "truth": "gain[2]=-407.50;",
+        "prediction": "gain[2]=-407.50;",
+        "errors": 0,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "code",
+    "motion": "scroll",
+    "frame": 1034,
+    "line": 7,
+    "rect": [
+      496,
+      1007,
+      624,
+      1028
+    ],
+    "truth": "level[0]=-243.50;",
+    "ocr": {
+      "reference": {
+        "frame": 1034,
+        "line": 7,
+        "truth": "level[0]=-243.50;",
+        "prediction": "level[0]=-243.50;",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 1034,
+        "line": 7,
+        "truth": "level[0]=-243.50;",
+        "prediction": "level[0]=-243.50;",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 1034,
+        "line": 7,
+        "truth": "level[0]=-243.50;",
+        "prediction": "level[0]=-243.50;",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "sobel-1200-5": {
+        "frame": 1034,
+        "line": 7,
+        "truth": "level[0]=-243.50;",
+        "prediction": "level[0]=-243.50;",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "roi-1200-5": {
+        "frame": 1034,
+        "line": 7,
+        "truth": "level[0]=-243.50;",
+        "prediction": "[evel[0]=-243.50;",
+        "errors": 1,
+        "critical_errors": 1
+      }
+    }
+  },
+  {
+    "category": "code",
+    "motion": "scroll",
+    "frame": 1063,
+    "line": 2,
+    "rect": [
+      1220,
+      378,
+      1374,
+      402
+    ],
+    "truth": "level[12]=720.50;",
+    "ocr": {
+      "reference": {
+        "frame": 1063,
+        "line": 2,
+        "truth": "level[12]=720.50;",
+        "prediction": "level[12]=720.50;",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 1063,
+        "line": 2,
+        "truth": "level[12]=720.50;",
+        "prediction": "level[12]=720.50;",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 1063,
+        "line": 2,
+        "truth": "level[12]=720.50;",
+        "prediction": "level[12]=720.50;",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "sobel-1200-5": {
+        "frame": 1063,
+        "line": 2,
+        "truth": "level[12]=720.50;",
+        "prediction": "tevel[12]=720.50",
+        "errors": 2,
+        "critical_errors": 2
+      },
+      "roi-1200-5": {
+        "frame": 1063,
+        "line": 2,
+        "truth": "level[12]=720.50;",
+        "prediction": "level[12]=720.50;",
+        "errors": 0,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "code",
+    "motion": "scroll",
+    "frame": 787,
+    "line": 0,
+    "rect": [
+      1220,
+      18,
+      1387,
+      43
+    ],
+    "truth": "speed[16]=244.50;",
+    "ocr": {
+      "reference": {
+        "frame": 787,
+        "line": 0,
+        "truth": "speed[16]=244.50;",
+        "prediction": "speed[16]=244.50;",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 787,
+        "line": 0,
+        "truth": "speed[16]=244.50;",
+        "prediction": "speed[16]=244.50;",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 787,
+        "line": 0,
+        "truth": "speed[16]=244.50;",
+        "prediction": "speed[16]=244.50;",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "sobel-1200-5": {
+        "frame": 787,
+        "line": 0,
+        "truth": "speed[16]=244.50;",
+        "prediction": "speed[16]=244.50;",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "roi-1200-5": {
+        "frame": 787,
+        "line": 0,
+        "truth": "speed[16]=244.50;",
+        "prediction": "speed[16]=244.50;",
+        "errors": 0,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "cad",
+    "motion": "still",
+    "frame": 1092,
+    "line": 0,
+    "rect": [
+      631,
+      87,
+      709,
+      104
+    ],
+    "truth": "-0.030 mm",
+    "ocr": {
+      "reference": {
+        "frame": 1092,
+        "line": 0,
+        "truth": "-0.030 mm",
+        "prediction": "-0.030mm",
+        "errors": 1,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 1092,
+        "line": 0,
+        "truth": "-0.030 mm",
+        "prediction": "-0.030mm",
+        "errors": 1,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 1092,
+        "line": 0,
+        "truth": "-0.030 mm",
+        "prediction": "-0.030mm",
+        "errors": 1,
+        "critical_errors": 0
+      },
+      "sobel-1200-5": {
+        "frame": 1092,
+        "line": 0,
+        "truth": "-0.030 mm",
+        "prediction": "-0030mm",
+        "errors": 2,
+        "critical_errors": 1
+      },
+      "roi-1200-5": {
+        "frame": 1092,
+        "line": 0,
+        "truth": "-0.030 mm",
+        "prediction": "-0.030mm",
+        "errors": 1,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "cad",
+    "motion": "still",
+    "frame": 1099,
+    "line": 0,
+    "rect": [
+      159,
+      54,
+      257,
+      73
+    ],
+    "truth": "99.48±0.03",
+    "ocr": {
+      "reference": {
+        "frame": 1099,
+        "line": 0,
+        "truth": "99.48±0.03",
+        "prediction": "99.48±0.03",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 1099,
+        "line": 0,
+        "truth": "99.48±0.03",
+        "prediction": "99.48±0.03",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 1099,
+        "line": 0,
+        "truth": "99.48±0.03",
+        "prediction": "99.48±0.03",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "sobel-1200-5": {
+        "frame": 1099,
+        "line": 0,
+        "truth": "99.48±0.03",
+        "prediction": "99.48±0.03",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "roi-1200-5": {
+        "frame": 1099,
+        "line": 0,
+        "truth": "99.48±0.03",
+        "prediction": "99.48±0.03",
+        "errors": 0,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "cad",
+    "motion": "scroll",
+    "frame": 1266,
+    "line": 4,
+    "rect": [
+      631,
+      565,
+      718,
+      582
+    ],
+    "truth": "21.48±0.07",
+    "ocr": {
+      "reference": {
+        "frame": 1266,
+        "line": 4,
+        "truth": "21.48±0.07",
+        "prediction": "21.48±0.07",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 1266,
+        "line": 4,
+        "truth": "21.48±0.07",
+        "prediction": "21.48±0.07",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 1266,
+        "line": 4,
+        "truth": "21.48±0.07",
+        "prediction": "21.48±007",
+        "errors": 1,
+        "critical_errors": 1
+      },
+      "sobel-1200-5": {
+        "frame": 1266,
+        "line": 4,
+        "truth": "21.48±0.07",
+        "prediction": "2148±007",
+        "errors": 2,
+        "critical_errors": 2
+      },
+      "roi-1200-5": {
+        "frame": 1266,
+        "line": 4,
+        "truth": "21.48±0.07",
+        "prediction": "21.48±0.07",
+        "errors": 0,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "cad",
+    "motion": "scroll",
+    "frame": 1382,
+    "line": 0,
+    "rect": [
+      159,
+      81,
+      252,
+      98
+    ],
+    "truth": "108.10±0.01",
+    "ocr": {
+      "reference": {
+        "frame": 1382,
+        "line": 0,
+        "truth": "108.10±0.01",
+        "prediction": "108.10±0.01",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 1382,
+        "line": 0,
+        "truth": "108.10±0.01",
+        "prediction": "10810-001",
+        "errors": 3,
+        "critical_errors": 3
+      },
+      "aq": {
+        "frame": 1382,
+        "line": 0,
+        "truth": "108.10±0.01",
+        "prediction": "1086001",
+        "errors": 5,
+        "critical_errors": 5
+      },
+      "sobel-1200-5": {
+        "frame": 1382,
+        "line": 0,
+        "truth": "108.10±0.01",
+        "prediction": "108.10±0.01",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "roi-1200-5": {
+        "frame": 1382,
+        "line": 0,
+        "truth": "108.10±0.01",
+        "prediction": "108.10±0:01",
+        "errors": 1,
+        "critical_errors": 1
+      }
+    }
+  },
+  {
+    "category": "cad",
+    "motion": "scroll",
+    "frame": 1288,
+    "line": 4,
+    "rect": [
+      159,
+      685,
+      213,
+      702
+    ],
+    "truth": "R23.35",
+    "ocr": {
+      "reference": {
+        "frame": 1288,
+        "line": 4,
+        "truth": "R23.35",
+        "prediction": "R23.35",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 1288,
+        "line": 4,
+        "truth": "R23.35",
+        "prediction": "R23.35",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 1288,
+        "line": 4,
+        "truth": "R23.35",
+        "prediction": "R23.35",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "sobel-1200-5": {
+        "frame": 1288,
+        "line": 4,
+        "truth": "R23.35",
+        "prediction": "R23:35",
+        "errors": 1,
+        "critical_errors": 1
+      },
+      "roi-1200-5": {
+        "frame": 1288,
+        "line": 4,
+        "truth": "R23.35",
+        "prediction": "R23.35",
+        "errors": 0,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "cad",
+    "motion": "scroll",
+    "frame": 1150,
+    "line": 0,
+    "rect": [
+      159,
+      67,
+      214,
+      85
+    ],
+    "truth": "R3.32",
+    "ocr": {
+      "reference": {
+        "frame": 1150,
+        "line": 0,
+        "truth": "R3.32",
+        "prediction": "R3.32",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 1150,
+        "line": 0,
+        "truth": "R3.32",
+        "prediction": "R3.32",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 1150,
+        "line": 0,
+        "truth": "R3.32",
+        "prediction": "R3.32",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "sobel-1200-5": {
+        "frame": 1150,
+        "line": 0,
+        "truth": "R3.32",
+        "prediction": "R3.32",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "roi-1200-5": {
+        "frame": 1150,
+        "line": 0,
+        "truth": "R3.32",
+        "prediction": "R3.32",
+        "errors": 0,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "mixed",
+    "motion": "still",
+    "frame": 1455,
+    "line": 6,
+    "rect": [
+      769,
+      896,
+      880,
+      916
+    ],
+    "truth": "Band 033 3.3 Hz",
+    "ocr": {
+      "reference": {
+        "frame": 1455,
+        "line": 6,
+        "truth": "Band 033 3.3 Hz",
+        "prediction": "Band 033 3.3 Hz",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 1455,
+        "line": 6,
+        "truth": "Band 033 3.3 Hz",
+        "prediction": "Band 0333.3Hz",
+        "errors": 2,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 1455,
+        "line": 6,
+        "truth": "Band 033 3.3 Hz",
+        "prediction": "Bando333.3Hz",
+        "errors": 4,
+        "critical_errors": 1
+      },
+      "sobel-1200-5": {
+        "frame": 1455,
+        "line": 6,
+        "truth": "Band 033 3.3 Hz",
+        "prediction": "Bando333.3Hz",
+        "errors": 4,
+        "critical_errors": 1
+      },
+      "roi-1200-5": {
+        "frame": 1455,
+        "line": 6,
+        "truth": "Band 033 3.3 Hz",
+        "prediction": "Band 0333.3Hz",
+        "errors": 2,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "mixed",
+    "motion": "still",
+    "frame": 1462,
+    "line": 1,
+    "rect": [
+      769,
+      166,
+      887,
+      186
+    ],
+    "truth": "Band 669 66.9 Hz",
+    "ocr": {
+      "reference": {
+        "frame": 1462,
+        "line": 1,
+        "truth": "Band 669 66.9 Hz",
+        "prediction": "Band 669 66.9 Hz",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 1462,
+        "line": 1,
+        "truth": "Band 669 66.9 Hz",
+        "prediction": "Band669 66.9 Hz",
+        "errors": 1,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 1462,
+        "line": 1,
+        "truth": "Band 669 66.9 Hz",
+        "prediction": "Band66966.9Hz",
+        "errors": 3,
+        "critical_errors": 0
+      },
+      "sobel-1200-5": {
+        "frame": 1462,
+        "line": 1,
+        "truth": "Band 669 66.9 Hz",
+        "prediction": "Band 669 66.9 Hz",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "roi-1200-5": {
+        "frame": 1462,
+        "line": 1,
+        "truth": "Band 669 66.9 Hz",
+        "prediction": "Band 669 66.9 Hz",
+        "errors": 0,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "mixed",
+    "motion": "scroll",
+    "frame": 1571,
+    "line": 0,
+    "rect": [
+      25,
+      20,
+      177,
+      43
+    ],
+    "truth": "Band 843 84.3 Hz",
+    "ocr": {
+      "reference": {
+        "frame": 1571,
+        "line": 0,
+        "truth": "Band 843 84.3 Hz",
+        "prediction": "Band 843 84.3 Hz",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 1571,
+        "line": 0,
+        "truth": "Band 843 84.3 Hz",
+        "prediction": "Band 84384.3 Hz",
+        "errors": 1,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 1571,
+        "line": 0,
+        "truth": "Band 843 84.3 Hz",
+        "prediction": "Band 843843 Hz",
+        "errors": 2,
+        "critical_errors": 1
+      },
+      "sobel-1200-5": {
+        "frame": 1571,
+        "line": 0,
+        "truth": "Band 843 84.3 Hz",
+        "prediction": "Band 843843Hz",
+        "errors": 3,
+        "critical_errors": 1
+      },
+      "roi-1200-5": {
+        "frame": 1571,
+        "line": 0,
+        "truth": "Band 843 84.3 Hz",
+        "prediction": "Band 843 84.3 Hz",
+        "errors": 0,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "mixed",
+    "motion": "scroll",
+    "frame": 1513,
+    "line": 6,
+    "rect": [
+      25,
+      947,
+      160,
+      969
+    ],
+    "truth": "Band 007 0.7 Hz",
+    "ocr": {
+      "reference": {
+        "frame": 1513,
+        "line": 6,
+        "truth": "Band 007 0.7 Hz",
+        "prediction": "Band 007 0.7 Hz",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 1513,
+        "line": 6,
+        "truth": "Band 007 0.7 Hz",
+        "prediction": "Band 007 0.7 Hz",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 1513,
+        "line": 6,
+        "truth": "Band 007 0.7 Hz",
+        "prediction": "Band 007 0.7 Hz",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "sobel-1200-5": {
+        "frame": 1513,
+        "line": 6,
+        "truth": "Band 007 0.7 Hz",
+        "prediction": "Band 0070.7 Hz",
+        "errors": 1,
+        "critical_errors": 0
+      },
+      "roi-1200-5": {
+        "frame": 1513,
+        "line": 6,
+        "truth": "Band 007 0.7 Hz",
+        "prediction": "Band0070.7Hz",
+        "errors": 3,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "mixed",
+    "motion": "scroll",
+    "frame": 1629,
+    "line": 6,
+    "rect": [
+      769,
+      782,
+      910,
+      801
+    ],
+    "truth": "Band 816 81.6 Hz",
+    "ocr": {
+      "reference": {
+        "frame": 1629,
+        "line": 6,
+        "truth": "Band 816 81.6 Hz",
+        "prediction": "Band 816 81.6 Hz",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 1629,
+        "line": 6,
+        "truth": "Band 816 81.6 Hz",
+        "prediction": "Band816 81.6Hz",
+        "errors": 2,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 1629,
+        "line": 6,
+        "truth": "Band 816 81.6 Hz",
+        "prediction": "Band81681.6Hz",
+        "errors": 3,
+        "critical_errors": 0
+      },
+      "sobel-1200-5": {
+        "frame": 1629,
+        "line": 6,
+        "truth": "Band 816 81.6 Hz",
+        "prediction": "Band8168i6Hz",
+        "errors": 5,
+        "critical_errors": 2
+      },
+      "roi-1200-5": {
+        "frame": 1629,
+        "line": 6,
+        "truth": "Band 816 81.6 Hz",
+        "prediction": "Band81681.6Hz",
+        "errors": 3,
+        "critical_errors": 0
+      }
+    }
+  },
+  {
+    "category": "mixed",
+    "motion": "scroll",
+    "frame": 1774,
+    "line": 0,
+    "rect": [
+      25,
+      111,
+      170,
+      133
+    ],
+    "truth": "Band 388 38.8 Hz",
+    "ocr": {
+      "reference": {
+        "frame": 1774,
+        "line": 0,
+        "truth": "Band 388 38.8 Hz",
+        "prediction": "Band 388 38.8 Hz",
+        "errors": 0,
+        "critical_errors": 0
+      },
+      "plain": {
+        "frame": 1774,
+        "line": 0,
+        "truth": "Band 388 38.8 Hz",
+        "prediction": "Band 38838.8Hz",
+        "errors": 2,
+        "critical_errors": 0
+      },
+      "aq": {
+        "frame": 1774,
+        "line": 0,
+        "truth": "Band 388 38.8 Hz",
+        "prediction": "Band38838.8 Hz",
+        "errors": 2,
+        "critical_errors": 0
+      },
+      "sobel-1200-5": {
+        "frame": 1774,
+        "line": 0,
+        "truth": "Band 388 38.8 Hz",
+        "prediction": "Band 38838.8 Hz",
+        "errors": 1,
+        "critical_errors": 0
+      },
+      "roi-1200-5": {
+        "frame": 1774,
+        "line": 0,
+        "truth": "Band 388 38.8 Hz",
+        "prediction": "Band38838.8Hz",
+        "errors": 3,
+        "critical_errors": 0
+      }
+    }
+  }
+]

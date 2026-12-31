@@ -228,7 +228,7 @@ int wmain(int argc, wchar_t** argv)
         !((argc == 5 || argc == 6) && command == L"--capture-test")) {
         std::puts("Host [--version | --diagnose | --capture-test SECONDS DIRECTORY SEED [RESIZES] | "
                   "--encoder-probe DIRECTORY SEED | --qp-check DIRECTORY SEED | "
-                  "--quality-encode DIRECTORY plain|aq|sobel|oracle BPS FRAMES | "
+                  "--quality-encode DIRECTORY plain|aq|sobel|oracle|roi BPS FRAMES | "
                   "--local-video NAME [720|1080 [DIRECTORY SEED [30|60]]] | --rtc NAME [DIRECTORY [--snapshot]] | "
                   "--rtc-h264 NAME [DIRECTORY [--snapshot]] | --rtc-gpu NAME 30|60 [DIRECTORY [--snapshot]]]");
         return command == L"--help" ? 0 : 2;

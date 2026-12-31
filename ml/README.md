@@ -1,0 +1,79 @@
+# 文字区域模型
+
+从本仓库根目录运行。这里的模型为编码器选择 16 × 16 文字块，输入仅用未压缩的亮度平面。输出的有符号 QP 图由离线 `Host --quality-encode` 消费。训练、OCR 和对比实验均与 WebRTC 主程序分开。
+
+## 环境
+
+- Windows x64、CPython 3.12、PowerShell 7。实测 Python 3.12.10，RTX 3060 12 GB，驱动 610.88。安装 [requirements.txt](requirements.txt) 中的 CUDA 12.8 版 PyTorch，下载约 2.86 GB。已有项目专用解释器时，可以直接用它作为 `$py`。
+- 字体从本机 `%WINDIR%\Fonts` 读取，详见[数据预设](../presets/text-roi.json)。需要简体中文补充字体、用于字体族隔离测试的 Courier New Bold（`courbd.ttf`）和绘图用的 `msyhbd.ttc`。不分发字体文件。训练和验证须用同一套字体文件。
+- 数据集约 1.3 GB，画质实验启动时至少留 12 GiB。训练和离线推断可选 `--device cpu`，画质实验的编码仍需 NVENC。精确复现实测权重需相同的软硬件环境，CPU 训练可能选择不同参数。
+
+```powershell
+py -3.12 -m venv .venv
+$py = '.\.venv\Scripts\python.exe'
+& $py -m pip install -r ml/requirements.txt
+& $py -m pytest ml/tests -q
+```
+
+这台机器使用独立的 `out/tools/ml/venv/` 环境。若已按此布局配置，运行 `$py = '.\out\tools\ml\venv\Scripts\python.exe'` 即可。不要把 PyTorch 安装进 W08 的嵌入式评分环境。
+
+## 只加载已训练模型
+
+以下示例在 CPU 上用第一张验证图生成 8,160 字节的 QP 图。只需已安装的 Python 依赖与本机字体。模型文件仅包含数值数组，加载时禁用 pickle。预设中的概率阈值和预算针对 1080p30、2 Mbps 的验证集。
+
+```powershell
+@'
+import torch
+from ml import data
+from ml.model import load_weights, normalize, select
+from ml.render import Document
+
+root = data.ROOT / "ml/weights/text-roi-v1"
+card = data.read(root / "selection.json")
+weights = root / "weights.npz"
+assert data.digest(weights) == card["weights"]
+spec = next(data.documents(data.checked_preset(), "validation"))
+y, _, _ = Document(spec).frame(0)
+image = torch.from_numpy(data.thumbnail(y))[None]
+with torch.inference_mode():
+    p = load_weights(weights)(normalize(image))[0, 0].numpy()
+qp = select(p, card["threshold"], card["cap"]) * card["delta"]
+assert qp.shape == (68, 120) and qp.nbytes == 8160
+print(spec["id"], (qp < 0).sum(), qp.dtype)
+'@ | & $py -
+```
+
+## 从头复现
+
+输出目录必须是新目录。重跑时换一个 `$id`。数据构建会比对 [W08 预留组](../presets/quality-baseline.json) 和[独立测试清单](../presets/text-roi-test.csv)，只渲染训练和验证。脚本不会读取用户桌面。
+
+```powershell
+$id = 'w09-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
+$data = "datasets/$id"
+$run = "runs/$id"
+& $py -m ml.data $data
+& $py -m ml.train $data "$run/model" --device cuda
+& $py -m ml.report $data "$run/model" "$run/report" --device cuda
+```
+
+| 产物 | 阅读方式 |
+|---|---|
+| `manifest.json`、`train.csv`、`validation.csv` | 字体、渲染器、预设与数组的 SHA-256，文档、帧号与缩略图指纹 |
+| `model/overfit.json`、`training.json` | 32 张样本对齐检查，正式训练的逐轮损失、验证指标、最优轮次、重载误差与数据来源 |
+| `model/weights.npz`、`thresholds.csv` | PyTorch 参数与 BN 统计量，未限额时的各阈值统计 |
+| `report/validation.csv` | 全量和四类画面的 TP、FP、FN、精确率、召回率与 F1。`budget_fn` 是 FN 中被面积上限额外裁掉的真阳性数 |
+| `report/errors.png`、`errors.csv` | 每类选原始概率最高的误检和最低的漏检。保留原图、字形、帧号、墨迹像素数与从零开始的块坐标 |
+
+## 在实际码流上选参
+
+先按[项目构建说明](../README.md#构建与运行)构建 `win-release`，可关闭 WebRTC。运行下面的命令准备 FFmpeg、W08 识别器和离线对照。保留整个模型目录，脚本会核对权重和数据来源。在预设、渲染器和字体哈希一致的环境下，也可以直接用 `ml/weights/text-roi-v1` 替换 `"$run/model"`，跳过训练。
+
+```powershell
+pwsh -NoProfile -File tools/setup-video.ps1
+pwsh -NoProfile -File tools/setup-quality.ps1
+& $py -m ml.tune "$run/model" "$run/tune" --device cuda
+```
+
+查看 `tune/selection.json` 中的阈值、面积上限和 ΔQP。`attempts.csv` 保留试编字节统计，`scores.csv` 与 `categories.csv` 保留总分和分场景指标。`blocks.csv` 逐帧给出文字像素总数、各预算实际选块数及覆盖的文字像素数，剔除 `frames.csv` 中的预热段（`epoch=0`）后再汇总。码率超差、原图 OCR 不可靠、校验失败或无可接受方案都会以非零状态退出。原始 NV12 和二值掩码只用于试编，退出后保留哈希与压缩视频。
+
+打开 `tune/crops.png` 按原尺寸比较同一行在不同编码方法下的表现。`tune/crops.json` 记录对应的真值、行识别结果和裁剪坐标。`tune/coverage.csv` 按帧平均统计模型与 Sobel 的字形覆盖率。Sobel 逐帧使用模型选出的块数，再独立按边缘密度排名。`tune/symbols.csv` 单列含标点的小字号行及其 OCR 计分。详见[第 9 周报告](../docs/week-09.md)。请勿使用独立测试组调参。

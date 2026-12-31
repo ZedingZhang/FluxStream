@@ -1,0 +1,23 @@
+{
+  "threshold": 0.9,
+  "weights": "cb79b202e7ca39c42590987170846ce387efbb63522fb26c54745f95600a7bb2",
+  "cap": 1200,
+  "delta": -5,
+  "method": "roi-1200-5",
+  "baseline": "sobel-1200-5",
+  "max_rate_gap": 0.025134158741073265,
+  "admissible": [
+    "roi-480-3",
+    "roi-480-2",
+    "roi-480-5",
+    "roi-720-3",
+    "roi-720-2",
+    "roi-720-5",
+    "roi-1200-3",
+    "roi-1200-2",
+    "roi-1200-5",
+    "roi-2040-3",
+    "roi-2040-2",
+    "roi-2040-5"
+  ]
+}

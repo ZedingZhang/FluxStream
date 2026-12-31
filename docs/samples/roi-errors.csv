@@ -1,0 +1,9 @@
+category,kind,document,frame,x,y,ink_pixels,area,target,probability,threshold
+zh,FP,validation-clip-0000,160,67,21,5,256,0,0.9999247789382935,0.9
+zh,FN,validation-clip-0000,30,62,1,6,256,1,0.0021621461492031813,0.9
+code,FP,validation-still-0217,0,6,28,5,256,0,0.9999287128448486,0.9
+code,FN,validation-clip-0001,0,39,23,6,256,1,0.0010571922175586224,0.9
+cad,FP,validation-still-0042,0,103,18,5,256,0,0.9993512034416199,0.9
+cad,FN,validation-still-0134,0,42,10,8,256,1,0.0012385001173242927,0.9
+mixed,FP,validation-still-0107,0,56,1,0,256,0,1.0,0.9
+mixed,FN,validation-still-0219,0,6,15,6,256,1,0.0012065914925187826,0.9

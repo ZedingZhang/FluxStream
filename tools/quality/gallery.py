@@ -10,6 +10,9 @@ CATEGORIES = {"zh": "中文", "code": "英文代码", "cad": "CAD 尺寸", "mixe
 
 
 def name(method):
+    if method.startswith(("roi-", "sobel-")) and method.count("-") == 2:
+        mode, cap, delta = method.split("-")
+        return f"{'文字模型' if mode == 'roi' else 'Sobel'} {cap} · −{delta}"
     return ({"reference": "原图", "plain": "普通", "aq": "空间 AQ", "sharpen": "普通锐化"}.get(method)
             or method.replace("oracle", "真实框 ").replace("sobel", "Sobel ").replace("-", "−"))
 

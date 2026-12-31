@@ -103,15 +103,19 @@ def choose_blocks(scores, count):
     return selected.reshape(scores.shape)
 
 
-def maps(y, boxes, count, top):
-    text = density(text_mask(y.shape, boxes))
-    oracle = choose_blocks(text, count)
+def sobel_density(y, top):
     dx = cv2.Sobel(y, cv2.CV_16S, 1, 0, ksize=3)
     dy = cv2.Sobel(y, cv2.CV_16S, 0, 1, ksize=3)
     strength = cv2.add(cv2.convertScaleAbs(dx), cv2.convertScaleAbs(dy))
     edges = (strength >= 96).astype(np.uint8)
     edges[:top] = 0
-    sobel = choose_blocks(density(edges), count)
+    return density(edges)
+
+
+def maps(y, boxes, count, top):
+    text = density(text_mask(y.shape, boxes))
+    oracle = choose_blocks(text, count)
+    sobel = choose_blocks(sobel_density(y, top), count)
     return sobel, oracle, float(text[sobel != 0].sum() / text.sum()), float(text[oracle != 0].sum() / text.sum())
 
 

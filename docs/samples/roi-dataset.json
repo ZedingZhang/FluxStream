@@ -1,0 +1,35 @@
+{
+  "preset": "dac1e1bef6286099ad979e9c455ac2b9db76006862ca91cc3c70a29c6e7ce654",
+  "holdout": "6115431850309be10c8bcf218cd9830e2091e51f59cfe0a9d27eca67931429de",
+  "renderer": "4fd5ed6e5b72118e0a50372f2b2fdd23403c6000e96a357452960e1346e9ed11",
+  "fonts": {
+    "msyh.ttc": "d79c55e68b1131eea0cc1c47be4f572d964f28c682e143db2ad09c1e4cb07a3f",
+    "consola.ttf": "cf00b507b3286870cc5064ebd0633c303f70b491a4af25eec2d32df413db0179",
+    "arial.ttf": "edfbd22a3d088fc2f5d7c79b8c9c732df6dc878a60f0a80be0f92a3c7a634404",
+    "segoeui.ttf": "704eada12961a27fd271f7d3b09e2066520e758390c1776744eff430fee30f6e",
+    "simhei.ttf": "9b1959db3b3abeb7efdaec26edf7dfe871a6039de8d614af7248575207be629e",
+    "lucon.ttf": "2ca2cfde263fa420e8d39420f075ee9ac80bc0794272c53ac4571a88f8a075a6",
+    "calibri.ttf": "57e93ff143572bcc092c1f56202d43ddc07bb119aa104c6d7af163470fb551f6",
+    "verdana.ttf": "6a8481fe107ee547893c018b13dba291c2020bec3de5da6525d9ac09f6bc2105",
+    "simkai.ttf": "95b3e69321f4e55f6ecf36b29d1e31a0c1205acfde0117df6472a17494c3cbd2",
+    "trebuc.ttf": "fe3e8bdd64c1c9f3b9cf5189d06510c80d72cec28e03d04bffc560f77eec58d1",
+    "times.ttf": "0bf1b21b27b370039b60eca23d532c3fe3fb308750d8f13816db70a6cb666804",
+    "georgia.ttf": "38dffcaf1fac89492f7c56c600a14daf36ae42f7c21985cd4134ae113124a58f",
+    "simsun.ttc": "1526ac24375f51f6eb73bc2d3f8072dbe4a80a3a65217677c9d9a84f67dab2ab",
+    "cour.ttf": "e4a66a0259718d0c8f4b6e14319b4803ced45afbddf3abba8b8c3e2006856206",
+    "tahoma.ttf": "9af03d4ad44a3b413d92f7de48b94aa7cc8a1471a75d498406eae837f62ee1d1",
+    "Deng.ttf": "e051009b42b454352a90ae0c9b8adb58bbdbcd168768750b35bc3357510de141"
+  },
+  "samples": {
+    "train": 2030,
+    "validation": 450
+  },
+  "files": {
+    "train-mask.npy": "c6fb9ac661e4b107a915b89bbbae078b81ffeaeb00bf8e0721d7034d96415894",
+    "train-y.npy": "43d10b8d729eaaef502028ed5318521f5dbe9bbda3939d284179e083f9f99e88",
+    "train.csv": "2ab28b681ed0eecbaaf14489243f2f1e8262c9645768655b8aa01e890b612a2a",
+    "validation-mask.npy": "c5fa0f016af1ca684da155dae7f473780a319f7d83d0d629e16ad090b57f33db",
+    "validation-y.npy": "8be08f23c58aadb18f058ce303f0bae2a1c843ed4f2828c58b56bb554b0cb862",
+    "validation.csv": "0d71dcc3afe38d005eae805b7b8cd43b1dc3ad8692abf68e63630db9bde5dff0"
+  }
+}

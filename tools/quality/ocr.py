@@ -9,8 +9,9 @@ import onnxruntime as ort
 
 
 class Recognizer:
-    def __init__(self):
-        model = Path(sys.executable).with_name("recognizer.onnx")
+    def __init__(self, model=None):
+        if model is None:
+            model = Path(sys.executable).with_name("recognizer.onnx")
         self.digest = hashlib.sha256(model.read_bytes()).hexdigest()
         config = ort.SessionOptions()
         config.intra_op_num_threads = 3
