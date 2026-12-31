@@ -1,7 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [ValidateSet('doctor', 'capture', 'encoder-probe', 'qp-check', 'local-video', 'rtc-smoke', 'rate-step', 'rtc-gpu', 'rtc-interaction', 'quality-baseline')] [string]$Case = 'doctor',
+    [ValidateSet('doctor', 'capture', 'encoder-probe', 'qp-check', 'local-video', 'rtc-smoke', 'rate-step', 'rtc-gpu', 'rtc-interaction', 'ai-overload', 'quality-baseline')] [string]$Case = 'doctor',
     [ValidateRange(15, 600)] [int]$Seconds = 180,
     [ValidateRange(10, 120)] [int]$ResizeCount = 10,
     [uint32]$Seed = 1337
@@ -173,7 +173,7 @@ if ($Case -eq 'rtc-gpu') {
     }
     if (!$PSBoundParameters.ContainsKey('Seconds')) { $Seconds = 30 }
 }
-if ($Case -in 'rtc-smoke','rate-step','rtc-interaction','quality-baseline' -and ($PSBoundParameters.ContainsKey('ResizeCount') -or
+if ($Case -in 'rtc-smoke','rate-step','rtc-interaction','ai-overload','quality-baseline' -and ($PSBoundParameters.ContainsKey('ResizeCount') -or
     $PSBoundParameters.ContainsKey('Seconds') -or $PSBoundParameters.ContainsKey('Seed'))) {
     throw "$Case uses a fixed sequence. Omit -Seconds, -ResizeCount and -Seed."
 }
@@ -193,7 +193,7 @@ Write-Host "Run directory: $runDir"
 $cache = @{}
 if (Test-Path -LiteralPath "$build/CMakeCache.txt") {
     foreach ($line in Get-Content -LiteralPath "$build/CMakeCache.txt") {
-        if ($line -match '^(CMAKE_\w+|FLUXSTREAM_RTC):\w+=(.*)$') { $cache[$Matches[1]] = $Matches[2] }
+        if ($line -match '^(CMAKE_\w+|FLUXSTREAM_RTC|FLUXSTREAM_TENSORRT):\w+=(.*)$') { $cache[$Matches[1]] = $Matches[2] }
     }
 }
 $dependencies = Get-Content -LiteralPath "$root/deps.lock.json" -Raw | ConvertFrom-Json
@@ -237,12 +237,12 @@ $manifest = [ordered]@{
     gpu = $gpu; fonts = @(Get-LabFonts); tools = $tools
     dependencies = $dependencies
 }
-if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction') {
+if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction','ai-overload') {
     $bridge = Join-Path $build 'flux_rtc.dll'
     if ($cache['FLUXSTREAM_RTC'] -ne 'ON' -or !(Test-Path -LiteralPath $bridge) -or !$manifest.viewer_sha256) {
         throw 'Rebuild Host and Viewer with FLUXSTREAM_RTC enabled.'
     }
-    $manifest.trials = switch ($Case) { 'rate-step' { 1 } 'rtc-smoke' { 10 } 'rtc-gpu' { 4 } 'rtc-interaction' { 2 } }
+    $manifest.trials = switch ($Case) { 'rate-step' { 1 } 'rtc-smoke' { 10 } 'rtc-gpu' { 4 } 'rtc-interaction' { 2 } 'ai-overload' { 3 } }
     $manifest.bridge_sha256 = (Get-FileHash -LiteralPath $bridge).Hash
     $manifest.compile_flags = @($cache['CMAKE_CXX_FLAGS'], $cache['CMAKE_CXX_FLAGS_RELEASE'])
     $manifest.bridge_build_sha256 = (Get-FileHash -LiteralPath "$root/rtc_bridge/BUILD.gn").Hash
@@ -250,19 +250,32 @@ if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction') {
     $tools.clang = @{ version = $dependencies.webrtc_sdk.clang_version }
     foreach ($tool in $tools.Values) { if ($tool) { $tool.Remove('path') } }
 }
+if ($Case -eq 'ai-overload') {
+    $plan = "$root/out/models/text-roi-v1/text-roi.plan"
+    $plugin = "$build/ai/flux_ai.dll"
+    if ($cache['FLUXSTREAM_TENSORRT'] -ne 'ON' -or !(Test-Path $plan) -or !(Test-Path $plugin)) {
+        throw 'Enable FLUXSTREAM_TENSORRT and run python -m ml.export out/models/text-roi-v1 first.'
+    }
+    $manifest.plan_sha256 = (Get-FileHash -LiteralPath $plan).Hash
+    $manifest.plugin_sha256 = (Get-FileHash -LiteralPath $plugin).Hash
+}
 if ($Case -eq 'quality-baseline') {
     $manifest.trials = 3
     foreach ($tool in $tools.Values) { if ($tool) { $tool.Remove('path') } }
 }
 $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$runDir/manifest.json" -Encoding utf8
 Write-Host "GPU: $($gpu | ConvertTo-Json -Compress)"
-if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction') {
+if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction','ai-overload') {
     . "$PSScriptRoot/local-video.ps1"
     . "$PSScriptRoot/rtc-smoke.ps1"
-    if ($Case -in 'rtc-gpu','rtc-interaction') {
+    if ($Case -in 'rtc-gpu','rtc-interaction','ai-overload') {
         if (!$gpu.wgc_supported -or !$gpu.d3d11va_h264_nv12) { throw 'WGC or D3D11 H.264 NV12 unavailable' }
     }
-    if ($Case -eq 'rtc-interaction') {
+    if ($Case -eq 'ai-overload') {
+        . "$PSScriptRoot/rate-step.ps1"
+        . "$PSScriptRoot/ai-overload.ps1"
+        Invoke-AiOverload
+    } elseif ($Case -eq 'rtc-interaction') {
         . "$PSScriptRoot/rtc-interaction.ps1"
         Invoke-RtcInteraction
     } elseif ($Case -eq 'rtc-gpu') {

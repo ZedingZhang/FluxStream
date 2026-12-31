@@ -1,0 +1,71 @@
+[
+  {
+    "mode": "overload",
+    "frames": 248,
+    "displayed": 242,
+    "viewer_first_ms": 499.067,
+    "delayed_frames_displayed": 45,
+    "delayed_completions": 6,
+    "accepted": 29,
+    "fresh_frames_per_stall": [
+      7,
+      8,
+      7,
+      7,
+      8,
+      8
+    ],
+    "discarded": 16,
+    "max_age_us": 140204,
+    "reasons": {
+      "warming": 31,
+      "applied": 91,
+      "expired": 19,
+      "motion": 27,
+      "pending": 17,
+      "gpu_busy": 15,
+      "size": 15,
+      "reset": 15,
+      "disabled": 18
+    },
+    "job_p95_us": 5316,
+    "stale_surfaces": 1,
+    "full_readbacks": 0
+  },
+  {
+    "mode": "missing",
+    "frames": 32,
+    "displayed": 28,
+    "viewer_first_ms": 514.962,
+    "delayed_frames_displayed": 0,
+    "delayed_completions": 0,
+    "accepted": 0,
+    "fresh_frames_per_stall": [],
+    "discarded": 0,
+    "max_age_us": 0,
+    "reasons": {
+      "missing": 32
+    },
+    "job_p95_us": null,
+    "stale_surfaces": 0,
+    "full_readbacks": 0
+  },
+  {
+    "mode": "load",
+    "frames": 32,
+    "displayed": 28,
+    "viewer_first_ms": 516.392,
+    "delayed_frames_displayed": 0,
+    "delayed_completions": 0,
+    "accepted": 0,
+    "fresh_frames_per_stall": [],
+    "discarded": 0,
+    "max_age_us": 0,
+    "reasons": {
+      "load": 32
+    },
+    "job_p95_us": null,
+    "stale_surfaces": 0,
+    "full_readbacks": 0
+  }
+]

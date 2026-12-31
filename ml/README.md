@@ -1,6 +1,6 @@
 # 文字区域模型
 
-从本仓库根目录运行。这里的模型为编码器选择 16 × 16 文字块，输入仅用未压缩的亮度平面。输出的有符号 QP 图由离线 `Host --quality-encode` 消费。训练、OCR 和对比实验均与 WebRTC 主程序分开。
+从本仓库根目录运行。这里的模型为编码器选择 16 × 16 文字块，输入仅用未压缩的亮度平面。离线 `Host --quality-encode` 和实时 `Host --rtc-gpu` 都能使用模型生成的有符号 QP 图。训练和 OCR 保持独立运行。
 
 ## 环境
 
@@ -16,6 +16,41 @@ $py = '.\.venv\Scripts\python.exe'
 ```
 
 这台机器使用独立的 `out/tools/ml/venv/` 环境。若已按此布局配置，运行 `$py = '.\out\tools\ml\venv\Scripts\python.exe'` 即可。不要把 PyTorch 安装进 W08 的嵌入式评分环境。
+
+## 导出和验证实时引擎
+
+在 x64 Developer PowerShell 中从仓库根目录运行。默认构建不开启 TensorRT。可选插件使用项目内的 CUDA 12.8.1 编译器、运行库、CCCL 和 TensorRT 10.13.3.9 SDK。压缩包合计约 1.87 GB。[安装脚本](../tools/setup-ai.ps1)下载到 `out/tools/ai`，按固定 SHA-256 校验。使用 Visual Studio 2022 的 x64 编译环境，NVCC 需要能定位 `VC/Auxiliary/Build/vcvarsall.bat`。
+
+```powershell
+pwsh -NoProfile -File tools/setup-ai.ps1
+$wheel = 'out/tools/ai/TensorRT-10.13.3.9/python/tensorrt-10.13.3.9-cp312-none-win_amd64.whl'
+& $py -m pip install -r ml/requirements-export.txt
+& $py -m pip install --no-deps $wheel
+cmake --preset win-release -DFLUXSTREAM_RTC=ON -DFLUXSTREAM_TENSORRT=ON
+cmake --build --preset win-release --parallel 4
+& $py -m ml.export out/models/text-roi-v1
+```
+
+如果使用本机 `out/tools/ml` 下由 uv 管理的环境，可用以下两行替换上面的两条 pip 安装命令。
+
+```powershell
+& .\out\tools\ml\uv.exe pip install --python $py -r ml/requirements-export.txt
+& .\out\tools\ml\uv.exe pip install --python $py --no-deps $wheel
+```
+
+每次导出使用新目录。只做 CPU 校验时，安装 `requirements-export.txt` 后执行 `& $py -m ml.export runs/w10-onnx --onnx-only`，可跳过 SDK、插件和 wheel。FP32 ONNX 文件固定使用 opset 17，TensorRT 从它的副本构建，输入及前四层卷积使用 FP16，分类头和 sigmoid 保留 FP32。模型只处理单帧，显式关闭 TF32，工作区上限为 256 MiB。
+
+`metrics.json` 记录验证帧、输入指纹、权重与产物哈希、构建环境、算子精度及误差。达到[预设容差](export.py)才写出 `text-roi.plan`。引擎与系统和 GPU 有关，请在目标机器上自行构建并只加载可信的本地产物。仓库不提交引擎、SDK 或采集数据。验证已导出的引擎及 C++ 端完整路径可运行以下命令。
+
+```powershell
+$env:FLUXSTREAM_TRT_PLAN = (Resolve-Path out/models/text-roi-v1/text-roi.plan).Path
+$env:FLUXSTREAM_ROI_PROBE = (Resolve-Path out/build/win-release/ai/roi_gpu_probe.exe).Path
+& $py -m pytest ml/tests -q -rs
+ctest --preset win-release -R 'roi_age|ai_fallback|device_reset' --no-tests=error
+pwsh -NoProfile -File tools/lab.ps1 -Case ai-overload
+```
+
+导出对照覆盖 12 张验证静图和 5 段验证视频的 4 个时刻。设置两个环境变量后，还会将相同的 32 张全分辨率 Y 图送入独立的原生探针，逐字节对比 C++ GPU 和 Python TensorRT 的选区图。仅安装训练环境时，pytest 会标记跳过缺少依赖的导出或 GPU 测试。双进程演示和统计口径见[实时推理记录](../docs/week-10.md)。
 
 ## 只加载已训练模型
 

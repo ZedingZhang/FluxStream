@@ -6,13 +6,24 @@
 
 namespace flux {
 
-RtcH264::RtcH264(const std::filesystem::path& directory, unsigned fps, bool hardware)
+RtcH264::RtcH264(const std::filesystem::path& directory, unsigned fps, bool hardware,
+                 const AiOptions& options)
     : fps_(fps), hardware_(hardware)
 {
     gpu_ = create_device();
     // NvEncoder enables ID3D11Multithread protection before the producer starts.
-    encoder_.emplace(gpu_, EncoderConfig{.width = FR_WIDTH, .height = FR_HEIGHT,
-                                        .bitrate = bitrate_, .fps = fps_, .level = fps_ == 60 ? 42u : 40u});
+    ai_.open(gpu_.device.Get(), options.plan, directory, options.test);
+    EncoderConfig config{.width = FR_WIDTH, .height = FR_HEIGHT, .bitrate = bitrate_, .fps = fps_,
+                         .qpMap = ai_.qp_map_enabled(), .level = fps_ == 60 ? 42u : 40u};
+    try {
+        encoder_.emplace(gpu_, config);
+    } catch (...) {
+        if (!config.qpMap)
+            throw;
+        ai_.unsupported();
+        config.qpMap = false;
+        encoder_.emplace(gpu_, config);
+    }
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width = FR_WIDTH;
     desc.Height = FR_HEIGHT;
@@ -22,6 +33,12 @@ RtcH264::RtcH264(const std::filesystem::path& directory, unsigned fps, bool hard
         winrt::check_hresult(gpu_.device->CreateTexture2D(&desc, nullptr, &slot.texture));
     if (!directory.empty()) {
         timeline_.exceptions(std::ios::failbit | std::ios::badbit);
+        if (options.record && ai_.qp_map_enabled()) {
+            bitstream_.exceptions(std::ios::failbit | std::ios::badbit);
+            maps_.exceptions(std::ios::failbit | std::ios::badbit);
+            bitstream_.open(directory / "ai.h264", std::ios::binary);
+            maps_.open(directory / "ai.qp", std::ios::binary);
+        }
         timeline_.open(directory / "encoded.csv");
         timeline_ << "frame,rtp,source_us,submit_us,output_us,budget_bps,allocation_bps,target_bps,"
                      "bytes,in_use,request_key,force_idr,idr,reconfigured,qp";
@@ -70,11 +87,20 @@ void RtcH264::encode(const FrTexture& frame, const FrEncode& input, FrUnit& resu
     // One outstanding AU on the codec queue. The async completion worker
     // frees the NVENC mapping before another picture can reconfigure it.
     const auto occupied = in_use();
-    encoder_->submit(static_cast<ID3D11Texture2D*>(frame.texture), frame.frame, input.force_idr != 0);
+    auto image = static_cast<ID3D11Texture2D*>(frame.texture);
+    const auto& stamp = slots_[frame.slot].stamp;
+    const auto qp = ai_.select(image, {frame.frame, stamp.capture, stamp.view});
+    encoder_->submit(image, frame.frame, input.force_idr != 0, qp);
     auto unit = encoder_->receive(true);
     if (!unit || unit->frame != frame.frame || unit->bytes.size() > UINT32_MAX)
         throw std::runtime_error("Unexpected NVENC output");
     last_ = std::move(*unit);
+    if (bitstream_.is_open()) {
+        // Diagnostic runs only. AUs and the exact signed map given to NVENC
+        // follow encoded.csv order, including all-zero fallback pictures.
+        bitstream_.write(reinterpret_cast<const char*>(last_.bytes.data()), last_.bytes.size());
+        maps_.write(reinterpret_cast<const char*>(qp.data()), qp.size());
+    }
     result = {last_.bytes.data(), static_cast<uint32_t>(last_.bytes.size()),
               last_.idr, static_cast<int>(last_.average_qp)};
     if (timeline_.is_open()) {
@@ -83,7 +109,6 @@ void RtcH264::encode(const FrTexture& frame, const FrEncode& input, FrUnit& resu
             input.allocation_bps, bitrate_, result.size, occupied, input.request_key, input.force_idr,
             result.idr, int(changed), result.qp);
         if (hardware_) {
-            const auto stamp = slots_[frame.slot].stamp;
             timeline_ << ',' << stamp.draw << ',' << stamp.wgc << ',' << stamp.capture;
         }
         timeline_ << '\n';

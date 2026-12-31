@@ -282,16 +282,16 @@ W07 完成[授权交互和 200 次操作回放](week-07.md)。1080p60 同机实�
 ### 自动验证
 
 - [x] W09 运行 `python -m pytest ml/tests -q` 验证数据不跨集合、输入输出形状、角点对齐、数值权重保存与重载、验证集选参。见[训练与画质记录](week-09.md)和[复现命令](../ml/README.md)。
-- [ ] W10 扩展同一组测试，验证 PyTorch、ONNX、TensorRT FP16 导出前后精度与选区重合度。
-- [ ] `ctest --preset win-release -R "roi_age|ai_fallback|device_reset" --no-tests=error` 验证模型缺失、过期和尺寸改变。
+- [x] W10 扩展同一组测试，验证 PyTorch、ONNX、TensorRT FP16 导出前后精度与选区重合度。
+- [x] `ctest --preset win-release -R "roi_age|ai_fallback|device_reset" --no-tests=error` 验证模型缺失、过期和尺寸改变。
 
 ### 自动化场景验收
 
-- [ ] `pwsh -File tools/lab.ps1 -Case ai-overload` 模拟 250 ms 推理和引擎加载失败，确认实时视频仍有新帧、无旧图错贴，统计跳过与回退原因。
+- [x] `pwsh -File tools/lab.ps1 -Case ai-overload` 模拟 250 ms 推理和引擎加载失败，确认实时视频仍有新帧、无旧图错贴，统计跳过与回退原因。见[第 10 周验证记录和热区样例](week-10.md)。
 
 ### 人工验收
 
-- [ ] 观察文字热区在快速滚动和窗口缩放时是否错位。若走修复路线，逐一查看相似字形及标点，检查有无凭空增加的笔画。
+- [ ] 观察文字热区在快速滚动和窗口缩放时是否错位。已记录[滚动和缩放抽查](week-10.md#交互时的热区)，人工验收留待使用者确认。若走修复路线，逐一查看相似字形及标点，检查有无凭空增加的笔画。
 
 ## 阶段 9 · W11–12 · 性能评测与可演示版本
 

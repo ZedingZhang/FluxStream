@@ -3,6 +3,7 @@
 #include "rtc_h264.h"
 #include "rtc_input.h"
 #include "rtc_trace.h"
+#include "session/video_progress.h"
 #include "video/color.h"
 #include "flux_rtc.h"
 #include "capture/device.h"
@@ -104,9 +105,10 @@ public:
                     auto device = media->device();
                     device.reads = std::make_shared<ReadTotals>();
                     ColorConverter converter(device, FR_WIDTH, FR_HEIGHT, fps);
-                    capture(device, fps, stop, [&] { return input.snapshot(); },
-                        [&](ID3D11Texture2D* image, unsigned content, Micros draw, Micros wgc, Micros received) {
-                        if (media->submit(api, peer, converter.convert(image), content, {draw, wgc, received})) {
+                    capture(device, fps, stop, [&] { return media->ai().sampling(); }, [&] { return input.snapshot(); },
+                        [&](ID3D11Texture2D* image, unsigned content, Micros draw, Micros wgc, Micros received,
+                            const roi::View& view) {
+                        if (media->submit(api, peer, converter.convert(image), content, {draw, wgc, received, view})) {
                             std::lock_guard lock(mutex);
                             if (!first)
                                 first = now_us();
@@ -190,8 +192,10 @@ struct Report {
     RtcCapture capture;
     bool hardware;
     unsigned fps;
+    fs::path plan;
+    bool aiTest;
     ReadTotals reads{};
-    unsigned presented = 0;
+    unsigned presented = 0, stale = 0;
     unsigned poolDrops = 0, changes = 0, outstanding = 0;
     Micros start = now_us(), connected = 0, first = 0, verified = 0;
     unsigned frames = 0, marker = 0, candidatesIn = 0, candidatesOut = 0;
@@ -235,10 +239,10 @@ struct Report {
         if (hardware) {
             out << std::format(
                 "\"motion_open\":{},\"format\":\"{}\",\"cpu_frame_bytes\":{},\"markers\":{},\"marker_bytes\":{},\"presented\":{},"
-                "\"jitter_buffer_delay_us\":{},\"jitter_emitted\":{},\"processing_delay_us\":{},"
+                "\"stale_surfaces\":{},\"jitter_buffer_delay_us\":{},\"jitter_emitted\":{},\"processing_delay_us\":{},"
                 "\"frames_dropped\":{},\"rtt_us\":{},\"packets_lost\":{},\"retransmitted_packets\":{},",
                 bool(stats.motion), stats.implementation_verified ? (host ? "NV12" : "AV_PIX_FMT_D3D11") : "unknown",
-                reads.frameBytes, reads.markers, reads.markerBytes, presented,
+                reads.frameBytes, reads.markers, reads.markerBytes, presented, stale,
                 stats.jitter_buffer_delay_us, stats.jitter_emitted, stats.processing_delay_us,
                 stats.frames_dropped, stats.rtt_us, stats.packets_lost, stats.retransmitted_packets);
         }
@@ -308,7 +312,8 @@ private:
         if (r.h264) {
             try {
                 if (r.host) {
-                    media.emplace(r.directory, r.fps, r.hardware);
+                    media.emplace(r.directory, r.fps, r.hardware,
+                                  RtcH264::AiOptions{r.plan, r.aiTest, r.snapshot || r.aiTest});
                     callbacks = media->callbacks();
                 } else {
                     if (r.hardware) {
@@ -330,8 +335,9 @@ private:
         peer.reset(api.create(r.host, r.h264 ? &callbacks : nullptr));
         if (!peer)
             return "peer_creation";
-        Micros nextStats = 0, lastVideo = start;
-        bool readyWritten = false, awaitingResume = false;
+        Micros nextStats = 0;
+        VideoProgress progress{start};
+        bool readyWritten = false;
         while (panel.pump()) {
             for (int n = 0; n < 8 && pipe.readable(); ++n) {
                 auto incoming = pipe.receive();
@@ -388,8 +394,6 @@ private:
             } else if (!r.host) {
                 // Drain in-flight frames while paused. Wait for a new picture
                 // before restoring the connected badge after a resume.
-                if (current.paused)
-                    awaitingResume = true;
                 const int pulled = r.hardware ? api.pull_native(peer.get(), &native, &r.frames)
                                               : api.pull_frame(peer.get(), pixels.data(), &r.frames);
                 if (pulled < 0)
@@ -401,9 +405,8 @@ private:
                             r.first = pulledAt - r.start;
                     } else {
                         update_image();
+                        progress.observe(pulledAt, true);
                     }
-                    awaitingResume = false;
-                    lastVideo = pulledAt;
                 }
             }
             status.pair = current.local_port && current.remote_port;
@@ -412,8 +415,10 @@ private:
             status.frames = r.frames;
             status.first_ms = static_cast<unsigned>(r.first / 1000);
             status.paused = current.paused != 0;
-            if (status.paused)
-                lastVideo = now;
+            if (media)
+                status.ai = media->ai().status();
+            if (!r.host && status.paused)
+                progress.pause(now);
             status.budget_bps = budget;
             status.applied_bps = current.applied_bps;
             status.idrs = current.idrs;
@@ -425,7 +430,7 @@ private:
                 codec && current.dtls && current.frames && current.bytes &&
                 status.channel && status.control && (!r.hardware || current.motion) &&
                 (r.marker || (r.h264 && r.host) || native.texture) &&
-                (!awaitingResume || status.paused);
+                (!progress.resuming || status.paused || native.texture);
             status.phase = live ? RtcPhase::live : RtcPhase::connecting;
             const auto command = panel.take_key();
             if (r.hardware && !input.poll(api, peer.get(), status, command))
@@ -435,6 +440,12 @@ private:
                 trace.stats(now, current);
                 if (live && native.texture && !status.paused) {
                     const auto shown = panel.present_native(static_cast<ID3D11Texture2D*>(native.texture));
+                    r.stale += shown.stale;
+                    progress.observe(pulledAt, shown.present != 0, shown.minimized);
+                    if (progress.resuming) {
+                        status.phase = RtcPhase::connecting;
+                        panel.update(status);
+                    }
                     if (shown.present) {
                         r.marker = shown.frame;
                         ++r.presented;
@@ -475,7 +486,7 @@ private:
                 if (r.h264 && !current.implementation_verified) return "codec_implementation";
                 return "stats_timeout";
             }
-            if (r.verified && !r.host && now - lastVideo > 3'000'000)
+            if (r.verified && !r.host && progress.stalled(now))
                 return "video_stalled";
             wake.wait(event.kind == FR_NONE ? 5'000 : 1, frameReady.get());
         }
@@ -488,7 +499,10 @@ private:
     {
         const auto now = now_us();
         const char* event = "budget";
-        if (command == 'R') {
+        if (command == VK_F7 && media) {
+            media->ai().toggle();
+            event = "toggle_ai";
+        } else if (command == 'R') {
             if (status.paused)
                 return true;
             event = "request_key";
@@ -496,6 +510,8 @@ private:
                 return false;
         } else {
             if (command == VK_SPACE) {
+                if (media)
+                    media->ai().invalidate();
                 event = status.paused ? "resume" : "pause";
                 if (!api.set_budget(peer.get(), status.paused ? budget : 0))
                     return false;
@@ -623,11 +639,13 @@ const char* connect(Report& report, RtcPanel& panel, std::wstring_view name)
         return "signaling_closed";
     } catch (const ProtocolError&) {
         return "invalid_signaling";
-    } catch (const winrt::hresult_error&) {
+    } catch (const winrt::hresult_error& e) {
+        std::fprintf(stderr, "Graphics failure %lx %ls\n", static_cast<long>(e.code()), e.message().c_str());
         return "graphics_error";
     } catch (const std::invalid_argument&) {
         return "invalid_name";
-    } catch (const std::exception&) {
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "Initialization: %s\n", e.what());
         return "rtc_initialization_or_io";
     }
 }
@@ -641,14 +659,23 @@ int run_rtc(int argc, wchar_t** argv, RtcReceiverFactory createReceiver, RtcCapt
     const bool h264 = hardware || std::wstring_view(argv[1]) == L"--rtc-h264";
     const int dirIndex = hardware ? 4 : 3;
     const std::wstring_view rate = hardware && argc >= 4 ? argv[3] : L"30";
-    if (argc < dirIndex || argc > dirIndex + 2 || (rate != L"30" && rate != L"60") ||
+    const bool aiTest = argc > dirIndex && std::wstring_view(argv[argc - 1]) == L"--ai-test";
+    if (aiTest)
+        --argc;
+    const bool ai = argc >= dirIndex + 2 && std::wstring_view(argv[argc - 2]) == L"--ai";
+    const wchar_t* plan = ai ? argv[argc - 1] : L"";
+    if (ai)
+        argc -= 2;
+    if ((ai && (!host || !hardware || !*plan)) || (aiTest && (!ai || argc <= dirIndex)) ||
+        (argc > dirIndex && std::wstring_view(argv[dirIndex]).starts_with(L"--")) ||
+        argc < dirIndex || argc > dirIndex + 2 || (rate != L"30" && rate != L"60") ||
         (argc == dirIndex + 2 && std::wstring_view(argv[dirIndex + 1]) != L"--snapshot")) {
-        std::puts("Host|Viewer --rtc[-h264] NAME [DIRECTORY [--snapshot]] | --rtc-gpu NAME 30|60 [DIRECTORY [--snapshot]]");
+        std::puts("Host|Viewer --rtc[-h264] NAME [DIRECTORY [--snapshot]] | --rtc-gpu NAME 30|60 [DIRECTORY [--snapshot]] [Host: --ai PLAN [--ai-test]]");
         return 2;
     }
     try {
         Report report{host, argc > dirIndex ? argv[dirIndex] : L"", argc == dirIndex + 2, h264,
-                      createReceiver, hardware ? capture : nullptr, hardware, rate == L"60" ? 60u : 30u};
+                      createReceiver, hardware ? capture : nullptr, hardware, rate == L"60" ? 60u : 30u, plan, aiTest};
         if (argc > dirIndex && !fs::is_directory(report.directory))
             throw std::invalid_argument("Missing output directory");
         winrt::check_bool(SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2));

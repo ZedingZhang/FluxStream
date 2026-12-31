@@ -61,7 +61,8 @@ struct NativePanel {
     Readback readback{gpu};
     ComPtr<ID3D11Texture2D> retained;
     ComPtr<ID2D1Bitmap> video;
-    bool hasImage = false;
+    bool hasImage = false, turn = false;
+    unsigned lastFrame = 0;
 
     explicit NativePanel(HWND window) : output(gpu, window, true)
     {
@@ -214,6 +215,11 @@ struct RtcPanel::Impl {
             return 0;
         }
         case WM_KEYDOWN:
+            if (self->host && self->status.ai != roi::Status::absent && self->status.phase == RtcPhase::live &&
+                key == VK_F7 && !(data & (1 << 30)) && self->command != VK_F8) {
+                self->command = VK_F7;
+                return 0;
+            }
             if (self->gpuFps && self->host && self->status.phase == RtcPhase::live &&
                 !self->status.paused && key == VK_F8 && !(data & (1 << 30))) {
                 self->command = VK_F8;
@@ -257,23 +263,31 @@ struct RtcPanel::Impl {
     {
         auto& view = *native;
         Presentation result{};
-        // Never build a second UI queue behind the latest-frame WebRTC sink.
-        const auto wait = WaitForSingleObject(view.output.ready(), 50);
-        if (wait == WAIT_TIMEOUT)
-            return result;
-        if (wait != WAIT_OBJECT_0)
-            winrt::throw_last_error();
+        // A rejected surface does not consume the acquired swap-chain turn.
+        if (!view.turn) {
+            const auto wait = WaitForSingleObject(view.output.ready(), 50);
+            if (wait == WAIT_TIMEOUT)
+                return {};
+            if (wait != WAIT_OBJECT_0)
+                winrt::throw_last_error();
+            view.turn = true;
+        }
         result.draw = now_us();
         if (texture) {
             const auto pixel = view.readback.marker(texture).value;
             if (!pixel || pixel->epoch || !pixel->frame)
                 throw std::runtime_error("Invalid decoded canvas marker");
+            // Under load a decoded surface can still contain an older picture.
+            // Never publish it to the swap chain or the input latency trace.
+            if (pixel->frame <= view.lastFrame)
+                return {.stale = true};
             result.frame = pixel->frame;
             if (status.epoch) {
                 const auto response = view.readback.marker(texture, strip_width).value;
                 if (response && response->epoch == static_cast<std::uint8_t>(status.epoch))
                     result.response = response->frame;
             }
+            view.lastFrame = result.frame;
             view.gpu.context->CopyResource(view.retained.Get(), texture);
             view.hasImage = true;
         }
@@ -282,6 +296,7 @@ struct RtcPanel::Impl {
             view.readback.save_preview(view.output.surface(), *snapshot);
         result.present = now_us();
         view.output.present();
+        view.turn = false;
         result.returned = now_us();
         return result;
     }
@@ -366,6 +381,13 @@ struct RtcPanel::Impl {
             text(margin, w - margin, cy - 104, std::format(L"码率上限  {} Mbps", status.budget_bps / 1'000'000),
                  value, blue, DWRITE_TEXT_ALIGNMENT_TRAILING);
             text(margin, w, cy - 69, gpuFps ? L"WGC  →  NV12  →  NVENC  →  WebRTC" : L"D3D11  →  NV12  →  NVENC  →  WebRTC", value, muted);
+            if (status.ai != roi::Status::absent) {
+                const auto note = status.ai == roi::Status::on ? L"F7   文字增强 · 已启用" :
+                                  status.ai == roi::Status::off ? L"F7   文字增强 · 已关" :
+                                  status.ai == roi::Status::fallback ? L"F7   文字增强 · 回退" : L"F7   文字增强 · 等待";
+                text(margin, w - margin, cy - 69, note, value, status.ai == roi::Status::on ? mint :
+                     status.ai == roi::Status::fallback ? amber : muted, DWRITE_TEXT_ALIGNMENT_TRAILING);
+            }
             const auto metric = [&](float left, Text name, Text numberText, Color color) {
                 const float right = left + (w - margin * 2) / 4 - 10;
                 box(left, cy - 28, right, cy + 58, bar);
@@ -488,7 +510,7 @@ const Device* RtcPanel::native_device() const
 RtcPanel::Presentation RtcPanel::present_native(ID3D11Texture2D* texture)
 {
     if (IsIconic(impl_->window))
-        return {};
+        return {.minimized = true};
     auto result = impl_->paint_native(texture);
     if (result.present)
         ValidateRect(impl_->window, nullptr);

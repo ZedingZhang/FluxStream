@@ -3,6 +3,7 @@
 #include "local_video.h"
 #include "capture/window_capture.h"
 #include "session/wakeup.h"
+#include "roi/motion.h"
 #include "video/display.h"
 #include "video/readback.h"
 
@@ -78,7 +79,7 @@ bool pump()
 // Both transports use the same canvas, capture cadence and pixel marker.
 // WGC can omit or repeat a draw, so the draw counter alone cannot identify
 // the picture returned by acquire().
-void run(const Device& gpu, unsigned fps, std::stop_token stop, LocalVideo* local,
+void run(const Device& gpu, unsigned fps, std::stop_token stop, LocalVideo* local, const Monitor& monitor,
          const CanvasSnapshot& snapshot, const RtcCaptureCallback& onFrame)
 {
     if (!WindowCapture::supported())
@@ -89,13 +90,22 @@ void run(const Device& gpu, unsigned fps, std::stop_token stop, LocalVideo* loca
     SwapChain input(gpu, source.hwnd);
     Canvas canvas;
     Readback readback(gpu);
-    struct Stamp { std::uint32_t frame; Micros time; };
+    roi::Motion motion;
+    unsigned layout = 0, epoch = 0, response = 0;
+    int scroll = 0;
+    struct Stamp { std::uint32_t frame; Micros time; unsigned layout; };
     std::array<Stamp, 128> draws{};
     std::uint32_t frame = 0, firstExpected = 1;
     const auto draw = [&] {
         const auto view = snapshot ? snapshot() : CanvasInput{};
+        if (monitor && (epoch != view.epoch || response != view.response || scroll != view.scroll)) {
+            ++layout;
+            epoch = view.epoch;
+            response = view.response;
+            scroll = view.scroll;
+        }
         canvas.render(input.surface(), ++frame, 0, seed, true, view.epoch ? &view : nullptr);
-        draws[frame % draws.size()] = {frame, now_us()};
+        draws[frame % draws.size()] = {frame, now_us(), layout};
         input.present();
     };
     if (local)
@@ -120,6 +130,7 @@ void run(const Device& gpu, unsigned fps, std::stop_token stop, LocalVideo* loca
             } else {
                 if (suspended) {
                     capture.reset(width, height);
+                    ++layout;
                     awaitingUntil = now_us() + transitionLimit;
                     firstExpected = frame + 1;
                     suspended = false;
@@ -136,6 +147,9 @@ void run(const Device& gpu, unsigned fps, std::stop_token stop, LocalVideo* loca
         if (!capture.acquire(width, height))
             continue;
         const auto received = now_us();
+        const bool sampleMotion = monitor && monitor();
+        if (sampleMotion)
+            motion.sample(gpu.device.Get(), capture.texture());
         const auto sample = readback.marker(capture.texture());
         if (sample.transition_blank(received, awaitingUntil))
             continue;
@@ -149,22 +163,23 @@ void run(const Device& gpu, unsigned fps, std::stop_token stop, LocalVideo* loca
             throw std::runtime_error("Capture has no matching source timestamp");
         awaitingUntil = 0;
         firstExpected = content + 1;
-        onFrame(capture.texture(), content, stamp.time, capture.timestamp(), received);
+        onFrame(capture.texture(), content, stamp.time, capture.timestamp(), received,
+                sampleMotion ? motion.read(stamp.layout) : roi::View{});
     }
 }
 
 } // namespace
 
-void run_rtc_capture(const Device& gpu, unsigned fps, std::stop_token stop,
+void run_rtc_capture(const Device& gpu, unsigned fps, std::stop_token stop, const Monitor& monitor,
                      const CanvasSnapshot& snapshot, const RtcCaptureCallback& onFrame)
 {
-    run(gpu, fps, stop, nullptr, snapshot, onFrame);
+    run(gpu, fps, stop, nullptr, monitor, snapshot, onFrame);
 }
 
 void run_local_capture(const Device& gpu, LocalVideo& local)
 {
-    run(gpu, local.fps, {}, &local, {},
-        [&](ID3D11Texture2D* texture, std::uint32_t content, Micros source, Micros wgc, Micros received) {
+    run(gpu, local.fps, {}, &local, {}, {},
+        [&](ID3D11Texture2D* texture, std::uint32_t content, Micros source, Micros wgc, Micros received, const roi::View&) {
             local.capture(texture, content, source, wgc, received);
         });
     local.finish();

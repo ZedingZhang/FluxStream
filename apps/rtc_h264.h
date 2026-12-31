@@ -2,6 +2,7 @@
 
 #include "flux_rtc.h"
 #include "video/nvenc.h"
+#include "roi/stream.h"
 
 #include <array>
 #include <atomic>
@@ -15,8 +16,13 @@ namespace flux {
 // The producer writes a slot only after the last native frame releases it.
 class RtcH264 {
 public:
-    RtcH264(const std::filesystem::path& directory, unsigned fps, bool hardware);
-    struct CaptureTime { Micros draw = 0, wgc = 0, capture = 0; };
+    struct AiOptions {
+        std::filesystem::path plan;
+        bool test, record;
+    };
+    RtcH264(const std::filesystem::path& directory, unsigned fps, bool hardware, const AiOptions& options);
+    struct CaptureTime { Micros draw = 0, wgc = 0, capture = 0; roi::View view; };
+    roi::Stream& ai() { return ai_; }
     FrH264 callbacks();
     const Device& device() const { return gpu_; }
     bool submit(const FrApi& api, FrPeer* peer, ID3D11Texture2D* nv12, unsigned frame, CaptureTime stamp);
@@ -38,6 +44,7 @@ private:
     void encode(const FrTexture& frame, const FrEncode& input, FrUnit& result);
     void read(const FrTexture& frame, FrPlanes& output);
     Device gpu_;
+    roi::Stream ai_;
     std::array<Slot, 4> slots_;
     std::atomic_uint dropped_{}, changes_{};
     mutable std::mutex readLock_;
@@ -46,6 +53,7 @@ private:
     unsigned fps_;
     bool hardware_;
     AccessUnit last_;
+    std::ofstream bitstream_, maps_;
     std::ofstream timeline_;
 };
 } // namespace flux

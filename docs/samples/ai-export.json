@@ -1,0 +1,370 @@
+{
+  "validation": {
+    "samples": [
+      {
+        "id": "validation-still-0000",
+        "frame": 0,
+        "category": "zh"
+      },
+      {
+        "id": "validation-still-0001",
+        "frame": 0,
+        "category": "code"
+      },
+      {
+        "id": "validation-still-0002",
+        "frame": 0,
+        "category": "cad"
+      },
+      {
+        "id": "validation-still-0003",
+        "frame": 0,
+        "category": "mixed"
+      },
+      {
+        "id": "validation-still-0004",
+        "frame": 0,
+        "category": "zh"
+      },
+      {
+        "id": "validation-still-0005",
+        "frame": 0,
+        "category": "code"
+      },
+      {
+        "id": "validation-still-0006",
+        "frame": 0,
+        "category": "cad"
+      },
+      {
+        "id": "validation-still-0007",
+        "frame": 0,
+        "category": "mixed"
+      },
+      {
+        "id": "validation-still-0008",
+        "frame": 0,
+        "category": "zh"
+      },
+      {
+        "id": "validation-still-0009",
+        "frame": 0,
+        "category": "code"
+      },
+      {
+        "id": "validation-still-0010",
+        "frame": 0,
+        "category": "cad"
+      },
+      {
+        "id": "validation-still-0011",
+        "frame": 0,
+        "category": "mixed"
+      },
+      {
+        "id": "validation-clip-0000",
+        "frame": 0,
+        "category": "zh"
+      },
+      {
+        "id": "validation-clip-0000",
+        "frame": 100,
+        "category": "zh"
+      },
+      {
+        "id": "validation-clip-0000",
+        "frame": 200,
+        "category": "zh"
+      },
+      {
+        "id": "validation-clip-0000",
+        "frame": 290,
+        "category": "zh"
+      },
+      {
+        "id": "validation-clip-0001",
+        "frame": 0,
+        "category": "code"
+      },
+      {
+        "id": "validation-clip-0001",
+        "frame": 100,
+        "category": "code"
+      },
+      {
+        "id": "validation-clip-0001",
+        "frame": 200,
+        "category": "code"
+      },
+      {
+        "id": "validation-clip-0001",
+        "frame": 290,
+        "category": "code"
+      },
+      {
+        "id": "validation-clip-0002",
+        "frame": 0,
+        "category": "cad"
+      },
+      {
+        "id": "validation-clip-0002",
+        "frame": 100,
+        "category": "cad"
+      },
+      {
+        "id": "validation-clip-0002",
+        "frame": 200,
+        "category": "cad"
+      },
+      {
+        "id": "validation-clip-0002",
+        "frame": 290,
+        "category": "cad"
+      },
+      {
+        "id": "validation-clip-0003",
+        "frame": 0,
+        "category": "mixed"
+      },
+      {
+        "id": "validation-clip-0003",
+        "frame": 100,
+        "category": "mixed"
+      },
+      {
+        "id": "validation-clip-0003",
+        "frame": 200,
+        "category": "mixed"
+      },
+      {
+        "id": "validation-clip-0003",
+        "frame": 290,
+        "category": "mixed"
+      },
+      {
+        "id": "validation-clip-0004",
+        "frame": 0,
+        "category": "zh"
+      },
+      {
+        "id": "validation-clip-0004",
+        "frame": 100,
+        "category": "zh"
+      },
+      {
+        "id": "validation-clip-0004",
+        "frame": 200,
+        "category": "zh"
+      },
+      {
+        "id": "validation-clip-0004",
+        "frame": 290,
+        "category": "zh"
+      }
+    ],
+    "thumbnail_sha256": "5a10d287b2ba8341c63457b8f484d837dda1a20c97b010231862cd382b76eb30"
+  },
+  "dataset": "b23ed3fc93522973f5272999fb334ad1a28b60522011a01a4cb27d57583a35bf",
+  "sha256": {
+    "weights.npz": "cb79b202e7ca39c42590987170846ce387efbb63522fb26c54745f95600a7bb2",
+    "selection.json": "f730a60d375e6353be5926fd88dc6c04bc77830837520ba6157debab6a2f2935",
+    "text-roi.onnx": "666ac7adbd91b69317f85805923f2a52fe9c18b56ef3dd369f618ba0a217b0bf",
+    "text-roi.plan": "86f893c294c6e0954bdfa73b6402c731bd020872c8e9785f8e9c5b5b8e9dfc19"
+  },
+  "policy": {
+    "threshold": 0.9,
+    "cap": 1200,
+    "delta": -5
+  },
+  "input": {
+    "luma": [
+      1,
+      1,
+      544,
+      960
+    ],
+    "source": "1920x1080 uint8 Y",
+    "resize": "2x2 box average",
+    "bottom_pad_rows": 4,
+    "pad_y": 16,
+    "normalize": "(Y-16)/219"
+  },
+  "output": {
+    "probability": [
+      1,
+      1,
+      68,
+      120
+    ],
+    "dtype": "FP32"
+  },
+  "python": "3.12.10",
+  "torch": "2.9.1+cu128",
+  "onnx": {
+    "version": "1.19.1",
+    "opset": 17,
+    "input_dtype": "FP32",
+    "runtime": "1.22.1",
+    "provider": "CPUExecutionProvider",
+    "vs_pytorch": {
+      "max_abs": 3.814697265625e-06,
+      "mean_abs": 3.777288881678942e-08,
+      "min_iou": 0.9983347210657785,
+      "mean_iou": 0.9999479600333055,
+      "changed_blocks": 2,
+      "selected_blocks": 27699,
+      "validation": {
+        "tp": 27001,
+        "fp": 698,
+        "fn": 7729,
+        "precision": 0.9748005343153182,
+        "recall": 0.7774546501583646,
+        "f1": 0.8650146566499544
+      }
+    },
+    "limits": {
+      "max_abs": 0.0001,
+      "mean_abs": 1e-06,
+      "min_iou": 0.995
+    }
+  },
+  "tensorrt": {
+    "version": "10.13.3.9",
+    "cuda": "12.8",
+    "device": "NVIDIA GeForce RTX 3060",
+    "capability": [
+      8,
+      6
+    ],
+    "strongly_typed": true,
+    "tf32": false,
+    "workspace_bytes": 268435456,
+    "graph_sha256": "2ed87246ef0ccf01675eab226a416d2edeb82da036f640468796648989ce1ac3",
+    "input_dtype": "FP16",
+    "head_dtype": "FP32",
+    "layers": [
+      {
+        "name": "Reformatting CopyNode for Input Tensor 0 to /logits/logits.0/Conv + /logits/logits.2/Relu",
+        "type": "Reformat",
+        "weights": null,
+        "tactic": null,
+        "inputs": [
+          "Half"
+        ],
+        "outputs": [
+          "Half"
+        ]
+      },
+      {
+        "name": "/logits/logits.0/Conv + /logits/logits.2/Relu",
+        "type": "CaskConvolution",
+        "weights": "Half",
+        "tactic": "sm80_xmma_fprop_implicit_gemm_indexed_wo_smem_f16f16_f16f16_f16_nhwckrsc_nhwc_tilesize128x16x64_stage1_warpsize4x1x1_g1_tensor16x8x16_alignc4",
+        "inputs": [
+          "Half"
+        ],
+        "outputs": [
+          "Half"
+        ]
+      },
+      {
+        "name": "/logits/logits.3/Conv + /logits/logits.5/Relu",
+        "type": "CaskConvolution",
+        "weights": "Half",
+        "tactic": "sm80_xmma_fprop_implicit_gemm_indexed_wo_smem_f16f16_f16f16_f16_nhwckrsc_nhwc_tilesize128x16x64_stage1_warpsize4x1x1_g1_tensor16x8x16_alignc4",
+        "inputs": [
+          "Half"
+        ],
+        "outputs": [
+          "Half"
+        ]
+      },
+      {
+        "name": "/logits/logits.6/Conv + /logits/logits.8/Relu",
+        "type": "CaskConvolution",
+        "weights": "Half",
+        "tactic": "sm80_xmma_fprop_implicit_gemm_indexed_wo_smem_f16f16_f16f16_f16_nhwckrsc_nhwc_tilesize128x32x64_stage1_warpsize4x1x1_g1_tensor16x8x16_alignc8",
+        "inputs": [
+          "Half"
+        ],
+        "outputs": [
+          "Half"
+        ]
+      },
+      {
+        "name": "/logits/logits.9/Conv + /logits/logits.11/Relu",
+        "type": "CaskConvolution",
+        "weights": "Half",
+        "tactic": "sm75_xmma_fprop_implicit_gemm_f16f16_f16f16_f16_nhwckrsc_nhwc_tilesize128x32x32_stage1_warpsize4x1x1_g1_tensor16x8x8",
+        "inputs": [
+          "Half"
+        ],
+        "outputs": [
+          "Half"
+        ]
+      },
+      {
+        "name": "node_of_features",
+        "type": "Reformat",
+        "weights": null,
+        "tactic": null,
+        "inputs": [
+          "Half"
+        ],
+        "outputs": [
+          "Float"
+        ]
+      },
+      {
+        "name": "/logits/logits.12/Conv + PWN(/Sigmoid)",
+        "type": "CaskConvolution",
+        "weights": "Float",
+        "tactic": "sm80_xmma_fprop_implicit_gemm_f32f32_f32f32_f32_nchwkcrs_nchw_tilesize128x64x8_stage3_warpsize2x2x1_g1_ffma_t1r1s1_aligna4_alignc4",
+        "inputs": [
+          "Float"
+        ],
+        "outputs": [
+          "Float"
+        ]
+      }
+    ],
+    "vs_pytorch": {
+      "max_abs": 0.016216576099395752,
+      "mean_abs": 4.940652797813527e-05,
+      "min_iou": 0.9953051643192489,
+      "mean_iou": 0.9990563818149596,
+      "changed_blocks": 29,
+      "selected_blocks": 27702,
+      "validation": {
+        "tp": 27003,
+        "fp": 699,
+        "fn": 7727,
+        "precision": 0.9747671648256444,
+        "recall": 0.777512237258854,
+        "f1": 0.8650371604305485
+      }
+    },
+    "limits": {
+      "max_abs": 0.05,
+      "mean_abs": 0.001,
+      "min_iou": 0.97
+    }
+  },
+  "pytorch": {
+    "max_abs": 0.0,
+    "mean_abs": 0.0,
+    "min_iou": 1.0,
+    "mean_iou": 1.0,
+    "changed_blocks": 0,
+    "selected_blocks": 27699,
+    "validation": {
+      "tp": 27001,
+      "fp": 698,
+      "fn": 7729,
+      "precision": 0.9748005343153182,
+      "recall": 0.7774546501583646,
+      "f1": 0.8650146566499544
+    }
+  },
+  "passed": true
+}

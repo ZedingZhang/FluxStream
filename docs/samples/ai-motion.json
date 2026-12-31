@@ -1,0 +1,58 @@
+[
+  {
+    "limit_percent": 5,
+    "kept": 0,
+    "candidates": 200,
+    "originally_correct": 0,
+    "lost": 0,
+    "lost_fraction": null
+  },
+  {
+    "limit_percent": 8,
+    "kept": 4,
+    "candidates": 200,
+    "originally_correct": 1761,
+    "lost": 407,
+    "lost_fraction": 0.23111868256672347
+  },
+  {
+    "limit_percent": 10,
+    "kept": 6,
+    "candidates": 200,
+    "originally_correct": 2513,
+    "lost": 580,
+    "lost_fraction": 0.23079984082769597
+  },
+  {
+    "limit_percent": 12,
+    "kept": 7,
+    "candidates": 200,
+    "originally_correct": 2980,
+    "lost": 801,
+    "lost_fraction": 0.2687919463087248
+  },
+  {
+    "limit_percent": 15,
+    "kept": 23,
+    "candidates": 200,
+    "originally_correct": 13907,
+    "lost": 3639,
+    "lost_fraction": 0.26166678651039044
+  },
+  {
+    "limit_percent": 20,
+    "kept": 71,
+    "candidates": 200,
+    "originally_correct": 53331,
+    "lost": 16980,
+    "lost_fraction": 0.31838892951566633
+  },
+  {
+    "limit_percent": 100,
+    "kept": 200,
+    "candidates": 200,
+    "originally_correct": 172988,
+    "lost": 56289,
+    "lost_fraction": 0.3253925127754526
+  }
+]

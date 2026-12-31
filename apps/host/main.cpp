@@ -230,7 +230,7 @@ int wmain(int argc, wchar_t** argv)
                   "--encoder-probe DIRECTORY SEED | --qp-check DIRECTORY SEED | "
                   "--quality-encode DIRECTORY plain|aq|sobel|oracle|roi BPS FRAMES | "
                   "--local-video NAME [720|1080 [DIRECTORY SEED [30|60]]] | --rtc NAME [DIRECTORY [--snapshot]] | "
-                  "--rtc-h264 NAME [DIRECTORY [--snapshot]] | --rtc-gpu NAME 30|60 [DIRECTORY [--snapshot]]]");
+                  "--rtc-h264 NAME [DIRECTORY [--snapshot]] | --rtc-gpu NAME 30|60 [DIRECTORY [--snapshot]] [--ai PLAN [--ai-test]]]");
         return command == L"--help" ? 0 : 2;
     }
     try {

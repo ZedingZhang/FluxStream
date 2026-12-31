@@ -1,0 +1,4 @@
+# The TensorRT CPython wheel and DLLs come from the Windows SDK in tools/setup-ai.ps1.
+-r requirements.txt
+onnx==1.19.1
+ml-dtypes==0.7.0
