@@ -1,0 +1,247 @@
+{
+  "case": "soak",
+  "seconds": 1800,
+  "warmup_seconds": 30,
+  "gpu_id": "NVIDIA GeForce RTX 3060",
+  "driver": "610.88",
+  "live": {
+    "seconds": 1800,
+    "target_fps": 60,
+    "session": {
+      "closed": "viewer",
+      "peer_reason": "peer_close",
+      "dtls_srtp": true,
+      "encoder": "NVENC",
+      "decoder": "D3D11VA",
+      "qp_map": true,
+      "cpu_frame_readbacks": 0,
+      "host_verified_ms": 421.207,
+      "viewer_verified_ms": 517.132,
+      "selected_pair": {
+        "state": "succeeded",
+        "protocol": "udp",
+        "local_type": "host",
+        "remote_type": "host"
+      },
+      "loopback": true,
+      "reciprocal": true
+    },
+    "queue": {
+      "slots": 4,
+      "host_leased": 0,
+      "viewer_leased": 0,
+      "pool_drops": 0,
+      "stale_surfaces": 476,
+      "peak_in_use": 1,
+      "peak_pending": 1
+    },
+    "transport": {
+      "rtp_seconds": 1799.056938,
+      "payload_bps": 6523044.392939609,
+      "header_bps": 176876.95440798774,
+      "retransmit_bytes": 0,
+      "retransmits": 0,
+      "rtt_ms": 0.0,
+      "lost": 0,
+      "nacks": 0,
+      "plis": 0,
+      "jitter_ms": 0.1629025086152592
+    },
+    "fps": 59.74111111111111,
+    "distinct": 107534,
+    "encoded": 107999,
+    "duplicates": 0,
+    "not_presented": 465,
+    "missing_fraction": 0.004305595422179835,
+    "effective_bps": 6515768.351111111,
+    "peak_second_bps": 7072448,
+    "min_second_frames": 55,
+    "max_gap_ms": 70.874,
+    "gaps_over_100ms": 0,
+    "frozen_fraction": 0.0,
+    "age_samples": 108000,
+    "frame_age_ms": {
+      "p50": 26.413,
+      "p95": 26.686,
+      "p99": 42.794
+    },
+    "source_to_present_ms": {
+      "p50": 16.566,
+      "p95": 22.327,
+      "p99": 25.982
+    },
+    "capture_to_present_ms": {
+      "p50": 9.905,
+      "p95": 13.228,
+      "p99": 14.878
+    },
+    "ai": {
+      "max_completion_gap_ms": 139.297,
+      "starts": 16478,
+      "completed": 16478,
+      "accepted": 14746,
+      "applied": 77754,
+      "observed": 0,
+      "adoption": 0.719951110658432,
+      "age_ms": 110.975,
+      "max_age_ms": 149.991,
+      "blocks": 693.6818427347789,
+      "total_ms": 4.923,
+      "gpu_ms": 1.349,
+      "map_ms": 0.238,
+      "unmap_ms": 0.13,
+      "reasons": {
+        "applied": 77754,
+        "motion": 6802,
+        "warming": 23002,
+        "expired": 441
+      },
+      "starts_hz": 9.154444444444444,
+      "nonempty": 77754,
+      "windows": 30,
+      "active_windows": 30
+    }
+  },
+  "reconnect": {
+    "seconds": 8,
+    "target_fps": 60,
+    "session": {
+      "closed": "host",
+      "peer_reason": "peer_close",
+      "dtls_srtp": true,
+      "encoder": "NVENC",
+      "decoder": "D3D11VA",
+      "qp_map": true,
+      "cpu_frame_readbacks": 0,
+      "host_verified_ms": 424.585,
+      "viewer_verified_ms": 529.049,
+      "selected_pair": {
+        "state": "succeeded",
+        "protocol": "udp",
+        "local_type": "host",
+        "remote_type": "host"
+      },
+      "loopback": true,
+      "reciprocal": true
+    },
+    "queue": {
+      "slots": 4,
+      "host_leased": 0,
+      "viewer_leased": 0,
+      "pool_drops": 0,
+      "stale_surfaces": 0,
+      "peak_in_use": 1,
+      "peak_pending": 1
+    },
+    "transport": {
+      "rtp_seconds": 7.01772,
+      "payload_bps": 6464476.781632781,
+      "header_bps": 175377.75801827374,
+      "retransmit_bytes": 0,
+      "retransmits": 0,
+      "rtt_ms": 0.0,
+      "lost": 0,
+      "nacks": 0,
+      "plis": 0,
+      "jitter_ms": 0.1306413301662708
+    },
+    "fps": 59.875,
+    "distinct": 479,
+    "encoded": 480,
+    "duplicates": 0,
+    "not_presented": 0,
+    "missing_fraction": 0.0,
+    "effective_bps": 6387408,
+    "peak_second_bps": 6557648,
+    "min_second_frames": 59,
+    "max_gap_ms": 41.256,
+    "gaps_over_100ms": 0,
+    "frozen_fraction": 0.0,
+    "age_samples": 480,
+    "frame_age_ms": {
+      "p50": 16.928,
+      "p95": 33.612,
+      "p99": 33.779
+    },
+    "source_to_present_ms": {
+      "p50": 12.06,
+      "p95": 19.216,
+      "p99": 25.393
+    },
+    "capture_to_present_ms": {
+      "p50": 5.321,
+      "p95": 10.72,
+      "p99": 13.18
+    },
+    "ai": {
+      "max_completion_gap_ms": 120.189,
+      "starts": 72,
+      "completed": 72,
+      "accepted": 65,
+      "applied": 355,
+      "observed": 0,
+      "adoption": 0.7395833333333334,
+      "age_ms": 119.321,
+      "max_age_ms": 149.623,
+      "blocks": 697.7183098591549,
+      "total_ms": 4.13,
+      "gpu_ms": 1.276,
+      "map_ms": 0.296,
+      "unmap_ms": 0.142,
+      "reasons": {
+        "warming": 95,
+        "applied": 355,
+        "motion": 27,
+        "expired": 3
+      },
+      "starts_hz": 9.0,
+      "nonempty": 355,
+      "windows": 1,
+      "active_windows": 1
+    }
+  },
+  "resources": {
+    "samples": 1800,
+    "window_seconds": 300,
+    "private_limit_mib": 50,
+    "private_mib": {
+      "host": {
+        "first": 477.55248697916664,
+        "last": 479.5293098958333,
+        "delta": 1.9768229166666667,
+        "peak": 479.5703125,
+        "passed": true
+      },
+      "viewer": {
+        "first": 138.67884114583333,
+        "last": 139.14432291666665,
+        "delta": 0.4654817708333333,
+        "peak": 139.28125,
+        "passed": true
+      },
+      "total": {
+        "first": 616.231328125,
+        "last": 618.6736328125,
+        "delta": 2.4423046875,
+        "peak": 618.8515625,
+        "passed": true
+      }
+    },
+    "peak": {
+      "host_handles": 678,
+      "viewer_handles": 552,
+      "temperature_c": 48
+    },
+    "vram_mib": {
+      "min": 948,
+      "peak": 1074
+    },
+    "average_percent": {
+      "gpu": 30.408333333333335,
+      "encoder": 23.587222222222223,
+      "decoder": 14.865
+    }
+  },
+  "passed": true,
+  "failed_checks": []
+}

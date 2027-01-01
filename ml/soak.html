@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'">
+<title>FluxStream · GPU 稳定性报告</title>
+<style>
+:root{color-scheme:light;--ink:#122e38;--dim:#516774;--rule:#d8e4e5;--sea:#007667;--blue:#3158b4;--violet:#7649a9}
+*{box-sizing:border-box}
+body{margin:0;background:#f1f6f5;color:var(--ink);font:15px/1.65 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+header{background:#10313a;color:#f4fffc;padding:24px 0 42px;border-top:5px solid #4ad6b4}
+.wrap{width:min(1120px,92%);margin:auto}
+nav,.split,.legend{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 20px}
+nav{border-bottom:1px solid #ffffff30;padding-bottom:18px;font-size:14px}
+nav b{letter-spacing:.6px;font-size:17px}
+nav b span,header p{color:#b6d4d4}
+a{color:inherit;text-decoration:none}
+a:hover{text-decoration:underline}
+h1{font-size:clamp(25px,4vw,38px);line-height:1.35;letter-spacing:-.02em;margin:0}
+header .split{margin:24px 0 8px}
+p{margin:0;color:var(--dim)}
+main{padding-bottom:24px}
+section{background:#fff;border:1px solid var(--rule);border-radius:16px;padding:clamp(16px,3vw,30px);margin:18px 0;scroll-margin-top:12px}
+.metrics{margin-top:-20px;padding:0;display:grid;grid-template-columns:repeat(4,1fr);background:var(--rule);gap:1px;overflow:hidden}
+.metrics div{display:flex;flex-direction:column;background:white;padding:18px 22px;color:var(--dim)}
+.metrics strong{color:var(--ink);font-size:clamp(26px,3vw,34px);font-weight:600;line-height:1.45}
+small,.note{font-size:13px;color:var(--dim)}
+h2,h3{line-height:1.4;margin:0;font-weight:600}
+h2{font-size:22px;margin-bottom:8px}
+h2 span{color:var(--sea);font-size:15px;margin-right:12px}
+h3{font-size:17px;margin:24px 0 6px}
+.tag{font-size:13px;padding:3px 10px;border-radius:6px;font-weight:600;white-space:nowrap;color:#17587d;background:#e5f2ff}
+.ok{color:#00604d;background:#d6f6e9}
+.bad{color:#9a271b;background:#ffebe5}
+#status{font-size:15px;padding:6px 13px}
+.scroll{overflow-x:auto;margin:14px 0}
+table{border-collapse:collapse;text-align:left;font-size:14px;width:100%}
+th,td{padding:10px 12px;border-bottom:1px solid #e3ecec;vertical-align:middle}
+th{font-weight:600;color:var(--dim);background:#f4f8f8;white-space:nowrap}
+td:first-child{font-weight:600;white-space:nowrap}
+.numeric th:not(:first-child),.numeric td:not(:first-child){text-align:right;white-space:nowrap}
+#check td:last-child,#check th:last-child{text-align:right}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:0 30px}
+.grid>div{min-width:0}
+.chart{border-top:1px solid var(--rule);margin-top:16px;padding-top:15px}
+.chart h3{margin:0}
+.legend{font-size:14px;justify-content:flex-start;gap:6px 14px}
+.legend span::before{display:inline-block;content:"";border-top:3px solid var(--sea);width:18px;vertical-align:middle;margin-right:6px}
+.legend span+span::before{border-top:3px dashed var(--blue)}
+#vram .legend span::before{border-color:var(--violet)}
+svg{display:block;overflow:visible;width:100%;height:142px;margin-top:5px;touch-action:pan-y}
+svg text{font:12px "Segoe UI",sans-serif;fill:var(--dim)}
+input{accent-color:var(--sea)}
+.controls{display:flex;gap:10px 22px;align-items:center;flex-wrap:wrap;margin-top:14px}
+input[type=range]{min-width:140px;flex:1}
+label{display:flex;align-items:center;gap:5px;font-size:14px}
+output{font-weight:600;color:var(--sea)}
+pre{font:14px/1.7 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:#eff6f5;color:#17494c;border-radius:10px;padding:14px 16px}
+.swipe{display:none}
+@media(max-width:800px){.swipe{display:block;color:var(--sea);margin-top:7px}.metrics{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1fr}th,td{padding:9px 8px}#check{min-width:630px}}
+@media(max-width:520px){.metrics div{padding:12px}.metrics{font-size:13px}.metrics strong{font-size:23px}.note,small{font-size:12px}h2{font-size:20px}nav .legend{font-size:13px}table{font-size:13px}#timing th,#timing td{padding:8px 4px}}
+@media print{header{color:var(--ink);background:white;padding:12px 0 28px}header p,nav b span{color:var(--dim)}nav .legend,.controls{display:none}.wrap{width:100%}body{font-size:12px;background:white}section{padding:12px}table{font-size:11px}th,td{padding:6px}tr,.scroll,.chart,.metrics{break-inside:avoid}.scroll{overflow:visible}#check{min-width:0}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<nav><b>FluxStream <span>／ W12</span></b><div class="legend">
+<a href="#verdict">验收</a><a href="#traces">曲线</a><a href="#pipeline">链路</a><a href="#sessions">重连</a><a href="#reproduce">复现</a>
+</div></nav>
+<div class="split"><h1 id="title">GPU 稳定性报告</h1><span id="status" class="tag"></span></div>
+<p id="device"></p>
+</div></header>
+<main class="wrap">
+<section class="metrics" aria-label="主窗口关键数据">
+<div>显示帧率 · fps<strong id="fps"></strong><small id="count"></small></div>
+<div>采集至 Present · ms<strong id="delay"></strong><small>首次呈现的 p95</small></div>
+<div>专用内存增量 · MiB<strong id="delta"></strong><small>两进程合计，首尾各 5 分钟</small></div>
+<div>ROI 采用率<strong id="adopt"></strong><small id="launches"></small></div>
+</section>
+<section id="verdict">
+<h2><span>01</span>稳定性验收</h2>
+<p id="scope"></p>
+<p class="swipe note">向左滑动表格，可查看实测结果和结论。</p>
+<div class="scroll" tabindex="0"><table id="check"><thead><tr>
+<th>检查项</th><th>判定条件</th><th>实测结果</th><th>结论</th>
+</tr></thead><tbody></tbody></table></div>
+<h3>进程专用内存 · MiB</h3>
+<div class="scroll" tabindex="0"><table class="numeric" id="memory"><thead><tr>
+<th>进程</th><th>最初 5 分钟均值</th><th>最后 5 分钟均值</th><th>增量</th><th>峰值</th><th>目标</th><th>结论</th>
+</tr></thead><tbody></tbody></table></div>
+<p class="note">使用 Windows 进程专用字节数，按原始字节计算差值后再换算。分别检查 Host、Viewer 和两者合计，避免单端增长被另一端下降抵消。少于 10 分钟时无两组独立样本，少于 30 分钟时仅供诊断。</p>
+</section>
+<section id="traces">
+<h2><span>02</span>逐秒观测</h2>
+<p>移动指针或拖动滑块，在同一秒查看三组数据。每秒保留一个采样点，时间从预热结束后的测量起点算起。</p>
+<div class="controls">
+<label for="cursor">采样位置 <output for="cursor" id="position"></output></label>
+<input id="cursor" aria-label="选择采样秒" type="range" min="0" step="1">
+<label><input type="checkbox" id="relative" checked>进程曲线显示相对首样的变化</label>
+</div>
+<article id="rate" class="chart">
+<div class="split"><h3>不同画面与编码帧 · fps</h3><div class="legend"><span></span><span></span></div></div>
+<svg role="img" aria-label="逐秒显示和编码帧率"></svg></article>
+<article id="ram" class="chart">
+<div class="split"><h3 id="ramTitle">进程专用内存 · MiB</h3><div class="legend"><span></span><span></span></div></div>
+<svg role="img" aria-label="逐秒 Host 和 Viewer 进程专用内存"></svg></article>
+<article id="vram" class="chart">
+<div class="split"><h3>整卡显存 · MiB</h3><div class="legend"><span></span></div></div>
+<svg role="img" aria-label="逐秒整张显卡已使用的显存"></svg></article>
+<p class="note" id="gpu"></p><p class="note">显存、温度及利用率取自 nvidia-smi 的最新整卡读数，包含系统和其他进程，不据此判定单个进程泄漏。专用内存图例始终显示该秒绝对值。</p>
+</section>
+<section id="pipeline">
+<h2><span>03</span>主窗口视频与推理</h2>
+<p>在同一台电脑上，Host 采集 WGC 窗口并用 NVENC 编码，Viewer 通过 WebRTC 接收 H.264，使用 D3D11VA 解码和显示。TensorRT 在发送端生成 ROI，调整编码量化参数。</p>
+<div class="grid">
+<div><h3>不同画面的延迟 · ms</h3>
+<div class="scroll" tabindex="0"><table class="numeric" id="timing"><thead><tr><th>区间</th><th>p50</th><th>p95</th><th>p99</th></tr></thead><tbody></tbody></table></div>
+<p class="note">按解码像素中的帧号关联，延迟截至首次调用 Present。按 60 Hz 采样当前图像自源端绘制以来的帧龄，超过 100 ms 无新画面记作冻结。以上均不包含显示器出光时间。</p>
+<p class="note" id="continuity"></p></div>
+<div><h3>TensorRT 与 ROI</h3>
+<div class="scroll" tabindex="0"><table class="numeric" id="ai"><thead><tr><th>指标</th><th>实测</th></tr></thead><tbody></tbody></table></div>
+<p class="note">采用率为实际使用 ROI 的决策数占全部测量期决策的比例。启动与完成按各自发生时刻统计，跨越预热边界时两者可能不同。</p></div>
+</div>
+<h3>传输与资源</h3>
+<p id="network"></p><p id="pool"></p>
+<p class="note">RTP 数据使用完全落在测量窗口内的统计区间。重传已包含在载荷中。视频延迟和帧率在开启 AI 时单独记录，本次只判稳定性。</p>
+</section>
+<section id="sessions">
+<h2><span>04</span>本机候选路径与重新连接</h2>
+<p>主窗口由 Viewer 先关。随后在同一会话名下重新启动两个进程，Viewer 先启动，连接后测量 8 秒，再由 Host 先关。</p>
+<div class="scroll" tabindex="0"><table id="ice"><thead><tr>
+<th>会话</th><th>选中候选对</th><th>ICE 状态</th><th>两端验证耗时 · ms</th><th>显示帧率</th><th>先关闭</th><th>对端状态</th>
+</tr></thead><tbody></tbody></table></div>
+<p class="note">两次均核对两端回环地址、端口对应关系和 DTLS-SRTP。验证耗时按 Host / Viewer 顺序列出。本机回环结果不代表局域网或公网表现。</p>
+</section>
+<section id="reproduce">
+<h2><span>05</span>复现与复核</h2>
+<p>在已配置 RTC、TensorRT 和本机推理引擎的项目目录运行第一行。仅重新核验已有日志时，将第二行中的运行目录替换为实际目录。</p>
+<pre id="commands"></pre>
+<p class="note">原运行目录的 soak.json 保存两次会话摘要，per-second.csv 保存主会话逐秒数据。此页面内嵌绘图所需数据，可离线打开。</p>
+</section>
+</main>
+<script type="application/json" id="source">__SOAK_DATA__</script>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+const {result: run, series} = JSON.parse(el("source").textContent);
+const {live, reconnect, resources: res, failed_checks: failed} = run;
+const {transport: net, queue, ai} = live;
+const minutes = run.seconds/60;
+const short = run.passed === null;
+const fmt = (n, places = 2) => n == null ? "—" : n.toFixed(places);
+const delta = n => n < 50 && fmt(n,3) === "50.000" ? "< +50.000" : (n > 0 ? "+" : "") + fmt(n, 3);
+const pct = n => fmt(100*n) + "%";
+const put = (id, text) => el(id).textContent = text;
+function row(id, ...cells) {
+    const r = el(id).tBodies[0].insertRow();
+    for (const item of cells) r.insertCell().append(item);
+}
+function tag(passed) {
+    const badge = document.createElement("span");
+    const warn = passed === false;
+    badge.className = "tag" + (warn ? " bad" : short ? "" : " ok");
+    badge.textContent = warn ? "未通过" : short ? "诊断" : "通过";
+    return badge;
+}
+put("title", minutes+" 分钟 GPU 稳定性报告");
+el("status").className = "tag" + (failed.length ? " bad" : short ? "" : " ok");
+put("status", failed.length ? (short ? "诊断发现异常" : "验收未通过") : short ? "短跑诊断" : "30 分钟验收通过");
+put("device", run.gpu_id + (run.driver ? " · 驱动 "+run.driver : "") + " · 1920 × 1080 · 目标 60 fps · WebRTC 回环");
+put("fps", fmt(live.fps));
+put("count", live.distinct.toLocaleString("zh-CN")+" 个不同画面");
+put("delay", fmt(live.capture_to_present_ms.p95, 3));
+put("delta", delta(res.private_mib.total.delta));
+put("adopt", pct(ai.adoption));
+put("launches", "平均每秒启动 "+fmt(ai.starts_hz)+" 次推理");
+put("scope", "预热 30 秒后连续测量 "+run.seconds+" 秒，重新连接后再测 8 秒。斜线两侧依次为主会话和重连数据。"+
+    (short ? "本次仅作诊断，不能据此判定 30 分钟验收通过。" : "内存仅统计主会话。"));
+const sessions = [live, reconnect];
+const combined = key => !failed.some(x => x.endsWith("."+key));
+const both = fn => sessions.map(fn).join(" / ");
+row("check", "测量窗口", "持续 30 分钟，每秒取样", minutes+" 分钟，"+res.samples+" 组样本", tag(!short && res.samples === 1800 ? true : null));
+row("check", "画面连续性", "不同画面之间的间隔不超过 3 秒",
+    "最长间隔 "+both(s => fmt(s.max_gap_ms))+" ms", tag(combined("stall")));
+const slots = Math.max(...sessions.map(s => s.queue.peak_in_use));
+const pending = Math.max(...sessions.map(s => s.queue.peak_pending));
+row("check", "队列上界", "编码占用 ≤ 4 槽，推理在途 ≤ 1 个",
+    "峰值占用 "+slots+" 槽，推理在途 "+pending+" 个", tag(slots <= 4 && pending <= 1));
+row("check", "纹理槽耗尽", "Host 纹理槽全满导致的丢帧为 0", "丢帧 "+both(s => s.queue.pool_drops), tag(combined("pool_drops")));
+row("check", "持续推理", "每分钟和重连期间均完成推理并应用文字选区",
+    both(s => s.ai.active_windows+" 个区间通过，共 "+s.ai.windows+" 个"), tag(combined("ai_activity")));
+const leases = s => s.queue.host_leased+s.queue.viewer_leased;
+row("check", "关闭与重连", "分别先关两端，退出时归还所有纹理",
+    "未归还纹理 "+both(leases), tag(sessions.every(s => leases(s) === 0) && live.session.closed !== reconnect.session.closed));
+for (const [key, label] of [["host","Host"], ["viewer","Viewer"], ["total","合计"]]) {
+    const x = res.private_mib[key];
+    row("memory", label, fmt(x.first, 3), fmt(x.last, 3), delta(x.delta), fmt(x.peak, 3), "增量 < 50", tag(x.passed));
+}
+const busy = res.average_percent;
+put("gpu", "整卡显存 "+res.vram_mib.min+" 至 "+res.vram_mib.peak+" MiB，峰值温度 "+res.peak.temperature_c+
+    " °C。平均利用率为 GPU "+fmt(busy.gpu)+"%，编码 "+fmt(busy.encoder)+"%，解码 "+fmt(busy.decoder)+"%。");
+for (const [label, times] of [["采集至呈现",live.capture_to_present_ms], ["绘制至呈现",live.source_to_present_ms],
+        ["帧龄",live.frame_age_ms]]) {
+    row("timing", label, ...[times.p50, times.p95, times.p99].map(n => fmt(n, 3)));
+}
+put("continuity", "最长间隔 "+fmt(live.max_gap_ms, 3)+" ms，超过 100 ms 共 "+live.gaps_over_100ms+
+    " 次，冻结占比 "+pct(live.frozen_fraction)+"。重复呈现 "+live.duplicates+" 帧，未呈现 "+live.not_presented+" 帧。");
+row("ai", "启动 / 完成 / 接受", [ai.starts,ai.completed,ai.accepted].join(" / "));
+row("ai", "采用 / 非空 ROI 帧数", [ai.applied,ai.nonempty].join(" / "));
+row("ai", "任务 / GPU p95 · ms", fmt(ai.total_ms, 3)+" / "+fmt(ai.gpu_ms, 3));
+row("ai", "ROI 图龄 p95 / 最大 · ms", fmt(ai.age_ms)+" / "+fmt(ai.max_age_ms));
+row("ai", "最长完成间隔 · ms", fmt(ai.max_completion_gap_ms));
+put("network", "实际码流 "+fmt(live.effective_bps/1e6)+" Mbps，RTP 载荷 "+fmt(net.payload_bps/1e6)+
+    " Mbps，重传 "+net.retransmits+" 包。RTT p95 为 "+fmt(net.rtt_ms, 3)+" ms，抖动缓冲平均停留 "+
+    fmt(net.jitter_ms, 3)+" ms。");
+put("pool", "编码输入纹理占用峰值 "+queue.peak_in_use+"／"+queue.slots+"，推理在途峰值 "+queue.peak_pending+
+    "，Viewer 替换过期表面 "+queue.stale_surfaces+" 个，整帧 CPU 回读 "+live.session.cpu_frame_readbacks+
+    " 次。句柄峰值为 Host "+res.peak.host_handles+"，Viewer "+res.peak.viewer_handles+"。");
+for (const s of sessions) {
+    const c = s.session, pair = c.selected_pair;
+    row("ice", s === live ? "主窗口" : "重连", pair.protocol.toUpperCase()+" · "+pair.local_type+" → "+pair.remote_type,
+        pair.state, fmt(c.host_verified_ms)+" / "+fmt(c.viewer_verified_ms), fmt(s.fps)+" fps",
+        c.closed === "viewer" ? "Viewer" : "Host", c.peer_reason);
+}
+put("commands", "pwsh -File tools/lab.ps1 -Case soak -Minutes "+minutes+"\npython -B -m ml.soak runs/<运行目录>");
+
+// All three SVGs share the same second index. Keep raw points at every zoom.
+const cursor = el("cursor");
+const last = run.seconds-1;
+cursor.max = last;
+cursor.value = last;
+const chartData = [
+    ["rate", ["显示","编码"], [series.fps, series.encoded]],
+    ["ram", ["Host","Viewer"], [series.host_private_bytes, series.viewer_private_bytes].map(a => a.map(n => n/1048576))],
+    ["vram", ["整卡"], [series.gpu_mib]]
+];
+const clock = i => [Math.floor(i/60),i%60].map(n => String(n).padStart(2,"0")).join(":");
+function draw([id, names, raw]) {
+    const svg = el(id).querySelector("svg");
+    const labels = el(id).querySelectorAll(".legend span");
+    const relative = id === "ram" && el("relative").checked;
+    const values = relative ? raw.map(line => line.map(n => n-line[0])) : raw;
+    const low = Math.min(...values.flat()), high = Math.max(...values.flat());
+    const pad = Math.max((high-low)*.12, id === "ram" ? .1 : 1);
+    const min = relative ? low-pad : Math.max(0, low-pad), max = high+pad;
+    const width = Math.max(200, svg.clientWidth);
+    const left = 51, span = width-left-20;
+    const x = i => left + i*span/last;
+    const y = n => 12 + (max-n)*98/(max-min);
+    svg.replaceChildren();
+    function append(name, attrs, text) {
+        const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+        for (const [key,value] of Object.entries(attrs)) node.setAttribute(key,value);
+        if (text) node.textContent = text;
+        svg.append(node);
+        return node;
+    }
+    for (let i=0; i<=2; ++i) {
+        const n = min + i*(max-min)/2;
+        append("line", {x1:left, x2:x(last), y1:y(n), y2:y(n), stroke:"#dbe6e7"});
+        append("text", {x:left-8, y:y(n)+4,"text-anchor":"end"}, fmt(n, max-min < 1 ? 2 : 1));
+    }
+    const steps = width < 420 ? 2 : 5;
+    for (let i=0; i<=steps; ++i) {
+        const n = Math.round(last*i/steps);
+        append("text", {x:x(n),y:133,"text-anchor":"middle"}, clock(n));
+    }
+    values.forEach((line,i) => append("polyline", {
+        points:line.map((n,j) => x(j).toFixed(2)+","+y(n).toFixed(2)).join(" "),fill:"none",
+        stroke:id === "vram" ? "#7649a9" : i ? "#3158b4" : "#007667",
+        "stroke-width":i ? 1.6 : 2,"stroke-dasharray":i ? "5 4" : "none"
+    }));
+    const rule = append("line", {y1:8,y2:114,stroke:"#193542","stroke-width":"1.25"});
+    svg.onpointermove = svg.onpointerdown = event => {
+        cursor.value = Math.round((event.clientX-svg.getBoundingClientRect().left-left)*last/span);
+        select();
+    };
+    return index => {
+        rule.setAttribute("x1",x(index));
+        rule.setAttribute("x2",x(index));
+        labels.forEach((label,i) => {
+            label.textContent = names[i]+" "+fmt(raw[i][index], id === "ram" ? 2 : 0)+(id === "rate" ? " fps" : " MiB");
+        });
+    };
+}
+let plots;
+function select() {
+    const index = Number(cursor.value);
+    put("position", clock(index));
+    cursor.setAttribute("aria-valuetext",clock(index));
+    plots.forEach(plot => plot(index));
+}
+function render() {
+    put("ramTitle", "进程专用内存"+(el("relative").checked ? "变化" : "")+" · MiB");
+    plots = chartData.map(draw);
+    select();
+    document.documentElement.dataset.rendered = "ready";
+}
+cursor.oninput = select;
+el("relative").onchange = render;
+window.addEventListener("resize", render);
+render();
+</script>
+</body>
+</html>

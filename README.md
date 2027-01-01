@@ -1,6 +1,17 @@
 # FluxStream
 
-Windows 低延迟远程桌面项目，探索 GPU 视频加速和低码率下的文字保真。
+Windows 低延迟远程桌面原型，首版在一台电脑上用两个进程演示。Host 只采集自绘的测试画布，经 NVENC 编码和 WebRTC 回环发送。Viewer 用 D3D11VA 解码。Host 授权后，Viewer 可以操作画布，控制范围不延伸到其他应用。
+
+[**观看 90 秒演示**](docs/media/fluxstream-demo.mp4) · [**第 12 周实测与复现**](docs/week-12.md) · [**30 分钟报告**](docs/samples/soak.html) · [**文字画质报告**](docs/samples/quality-final.html)
+
+[![FluxStream 本机双窗口演示，点击查看视频](docs/images/demo-preview.png)](docs/media/fluxstream-demo.mp4)
+
+**第 12 周完成打包和稳定性验证。** RTX 3060 开启 AI 连续运行 30 分钟，1080p60 回环平均呈现 59.74 个不同帧/s，采集到提交 p95 为 13.23 ms，两进程专用内存合计增长 2.44 MiB。保留了首次未出帧的连接失败。 在 GitHub 下载 MP4 或 HTML 后可离线打开。
+
+**AI 默认关闭。** 2 Mbps 冻结测试集上，普通编码和 AI 当帧的 OCR 字符错误率分别为 15.57% 和 7.35%。AI 组背景损失超标，原图 CAD 识别误差也超过上限。[结果与失败样例](docs/week-11.md)保留了这两项限制。
+
+<details>
+<summary>查看第 7 至 11 周的实验记录</summary>
 
 **第 11 周完成独立测试集与实时对照。** 本机 1080p60 关闭 AI 时，每秒呈现 60 个不同帧，采集到提交 p95 为 11.71 ms。2 Mbps 离线实验中，普通编码与逐帧 AI 的字符错误率分别为 15.57% 和 7.35%。背景 SSIM 降幅超标，CAD 原图识别误差也超过上限，画质尚未通过验收。AI 仍默认关闭。[阅读实测结果](docs/week-11.md) · [交互报告，下载后打开](docs/samples/quality-final.html) · [同帧样例](docs/images/quality-final.png)。
 
@@ -13,6 +24,8 @@ Windows 低延迟远程桌面项目，探索 GPU 视频加速和低码率下的�
 **第 7 周已实现双进程画布交互。** 在同一台电脑上，Host 采集自己的测试窗口，Viewer 收到 H.264 视频后可以点击、拖动和键入。控制默认关闭，由 Host 本地授权。RTX 3060 的 1080p60 回环测试中，200 次点击全部执行并显示，重复和超时均为 0，输入到首个响应帧提交的 p95 为 **39.423 ms**。[查看操作延迟和逐次记录](docs/week-07.md)。
 
 ![Viewer 解码的画面显示两个孔之间的拖动标线、画布响应编号及键入文字](docs/images/rtc-interaction-viewer.png)
+
+</details>
 
 | 启动参数 | 媒体路径 | 当前用途 |
 |---|---|---|
@@ -40,6 +53,21 @@ ctest --preset win-release
 ```
 
 首次执行完整 CTest 会自动准备画质测试依赖，下载约 93 MiB 到 `out/tools/quality/`。嵌入式 Python 和各安装包的版本与 SHA-256 见[依赖清单](deps.lock.json)，解包后识别模型的 SHA-256 见[画质预设](presets/quality-baseline.json)。安装过程只写入项目目录，不改系统 PATH。画质单测需要 Windows 的微软雅黑、Consolas、Arial 和 Segoe UI 字体。
+
+### 制作本机演示包
+
+在仓库根目录完成上面的 Release 构建后，运行以下命令。打包需要启用 WebRTC。验包会从新目录启动真实窗口，检查只读连接、硬件编解码、关闭和再次连接。
+
+```powershell
+pwsh -NoProfile -File tools/package.ps1
+pwsh -NoProfile -File tools/demo/test-package.ps1
+Expand-Archive -LiteralPath out/demo/FluxStream.zip -DestinationPath out/demo/preview
+pwsh -NoProfile -File out/demo/preview/Start-FluxStream.ps1
+```
+
+请使用空的解压目录。等两端显示“已连接 · 只读”，在 Host 按 `F8`，然后在 Viewer 里拖动或键入，再按 Host 的 `F8` 撤销。按 `Esc` 或关闭窗口结束。包内附有说明、依赖清单、视频和离线报告。
+
+要用 AI，请先[生成本机引擎](ml/README.md#导出和验证实时引擎)，给打包和验包命令都加 `-IncludeAI`，解压 `FluxStream-AI.zip`，启动时加 `-AI`。在 Host 按 `2` 降到 2 Mbps，按 `F7` 切换文字选区。ZIP 仅供本机使用。[打包说明](tools/demo/README.md) · [长测和重新录制步骤](docs/week-12.md)。
 
 ### 启动 WebRTC 演示
 
@@ -219,4 +247,4 @@ pwsh -NoProfile -File tools/lab.ps1 -Case capture
 | 第 4–7 周 | WebRTC 回环传输、测试画布交互 | 验证实际媒体路径，测量输入到响应帧的时间 |
 | 第 8–12 周 | 文字区域检测、编码质量分配和对照评测 | 在相同实际码率下对比字符错误率、背景画质与延迟 |
 
-第 11 周已完成冻结测试集评测和双进程对照。第 12 周计划进行持续运行、重连、干净目录启动与打包演示。
+[12 周开发计划](docs/roadmap.md)覆盖本机双进程演示、画质对照与稳定性验证。双机网络、系统级远控和音频仍在本版范围之外。

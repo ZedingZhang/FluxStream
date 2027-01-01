@@ -4,35 +4,41 @@ import csv
 from math import ceil
 from statistics import median, mean
 
-from . import data
-
 MODES = ("off", "observe", "apply")
 SEGMENTS = ("source_to_capture", "capture_to_submit", "encode", "transport", "decode",
             "convert", "ready_to_present", "present_call")
 
 
-def records(path):
+def iter_records(path):
     with path.open(encoding="utf-8-sig", newline="") as stream:
-        return [{k: v if k in ("phase", "reason", "event") else int(v) for k, v in row.items()}
-                for row in csv.DictReader(stream)]
+        for row in csv.DictReader(stream):
+            yield {k: v if k in ("phase", "reason", "event") else int(v) for k, v in row.items()}
+
+
+def records(path):
+    return list(iter_records(path))
 
 
 def percentile(values, rank=95):
     return sorted(values)[ceil(len(values)*rank/100)-1] if values else None
 
 
-def inference(rows, encoded, mode, start, end):
+def inference(rows, encoded, mode, start, end, *, allow_loading=False):
     """Reconstruct the one in-flight ticket, including the job crossing warmup."""
     zero = dict(starts=0, completed=0, accepted=0, applied=0, observed=0, adoption=0.,
                 total_ms=None, gpu_ms=None, age_ms=None, max_age_ms=None, blocks=None,
                 map_ms=None, unmap_ms=None, reasons={})
     if mode == "off":
-        if rows:
+        if any(True for _ in rows):
             raise ValueError("Found inference in the disabled control")
         return zero
     reason = "observed" if mode == "observe" else "applied"
     pending = ready = None
     next_launch = 0
+    counts = Counter()
+    times = {k: [] for k in ("total", "gpu", "map", "unmap")}
+    ages, blocks = [], []
+    starts = accepted = 0
     for row, frame in zip(rows, encoded, strict=True):
         now = row["decision_us"]
         if (row["frame"] != frame["frame"] or row["capture_us"] != frame["capture_us"]
@@ -66,20 +72,28 @@ def inference(rows, encoded, mode, start, end):
             next_launch = now + (200000 if mode == "slow" else 100000)
         if row["pending"] != int(pending is not None):
             raise ValueError("Invalid pending state")
-    window = [r for r in rows if start <= r["decision_us"] < end]
-    done = [r for r in window if r["completed"]]
-    used = [r for r in window if r["reason"] == reason]
-    if not done or any(r["phase"] != "live" for r in window):
+        if start <= now < end:
+            if row["phase"] != "live" and not (allow_loading and row["phase"] == "startup"
+                                               and row["reason"] == "loading"):
+                raise ValueError("TensorRT did not run in the measured interval")
+            counts[row["reason"]] += 1
+            starts += row["start"]
+            if row["completed"]:
+                accepted += row["accepted"]
+                for name, values in times.items():
+                    values.append(row[name+"_us"])
+            if row["reason"] == reason:
+                ages.append(row["age_us"]/1000)
+                blocks.append(row["blocks"])
+    if not times["total"]:
         raise ValueError("TensorRT did not run in the measured interval")
-    counts = Counter(r["reason"] for r in window)
     if any(counts[x] for x in ("plugin", "runtime", "load", "missing", "qp_unsupported", "disabled")):
         raise ValueError("Unexpected AI fallback")
-    stats = {k+"_ms": percentile([r[k+"_us"] for r in done])/1000 for k in ("total", "gpu", "map", "unmap")}
-    ages = [r["age_us"]/1000 for r in used]
-    return dict(starts=sum(r["start"] for r in window), completed=len(done),
-                accepted=sum(r["accepted"] for r in done), applied=counts["applied"], observed=counts["observed"],
-                adoption=counts["applied"]/len(window), age_ms=percentile(ages), max_age_ms=max(ages, default=None),
-                blocks=mean([r["blocks"] for r in used]) if counts["applied"] else None, **stats, reasons=dict(counts))
+    stats = {k+"_ms": percentile(values)/1000 for k, values in times.items()}
+    return dict(starts=starts, completed=len(times["total"]), accepted=accepted,
+                applied=counts["applied"], observed=counts["observed"],
+                adoption=counts["applied"]/counts.total(), age_ms=percentile(ages), max_age_ms=max(ages, default=None),
+                blocks=mean(blocks) if counts["applied"] else None, **stats, reasons=dict(counts))
 
 
 def transport(sender, receiver, start, end):
@@ -166,6 +180,8 @@ def load_samples(path):
 
 
 def trial(folder, fps, mode, repeat):
+    from . import data
+
     def read(name):
         return records(folder / (name+".csv"))
 
@@ -236,6 +252,8 @@ def summarize(trials):
 
 def trace(root, row):
     """One-second buckets retain outages. Do not substitute zero for absent latency."""
+    from . import data
+
     folder = root/"live"/f"{row['rate']}-{row['mode']}-{row['repeat']}"
     start = data.read(folder/"run.json")["start_us"]
     delays = [[] for _ in range(120)]
@@ -258,6 +276,8 @@ def trace(root, row):
 
 def incomplete_runs(folder):
     """Keep startup failures visible even when a retry completes the triplet."""
+    from . import data
+
     for path in sorted(folder.glob("*-failed-*")):
         entry = dict(trial=path.name.split("-failed-")[0])
         for role in ("host", "viewer"):

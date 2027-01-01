@@ -31,6 +31,24 @@ def test_one_job_crossing_the_warmup_end():
         live.inference(rows, frames, "observe", 30000, 70000)
 
 
+def test_one_pass_trace_preserves_controls_and_warmup():
+    rows, frames = traces()
+    assert (live.inference(iter(rows), iter(frames), "apply", 30000, 70000) ==
+            live.inference(rows, frames, "apply", 30000, 70000))
+    assert live.inference(iter(()), iter(frames), "off", 0, 70000)["starts"] == 0
+    with pytest.raises(ValueError, match="disabled"):
+        live.inference(iter(rows), iter(frames), "off", 0, 70000)
+    with pytest.raises(ValueError, match="shorter"):
+        live.inference(iter(rows), iter(frames[:1]), "apply", 0, 70000)
+    loading = dict(rows[0], frame=0, phase="startup", reason="loading", start=0, pending=0)
+    rows.insert(0, loading)
+    frames.insert(0, dict(frames[0], frame=0))
+    with pytest.raises(ValueError, match="TensorRT"):
+        live.inference(iter(rows), iter(frames), "apply", 0, 70000)
+    result = live.inference(iter(rows), iter(frames), "apply", 0, 70000, allow_loading=True)
+    assert result["adoption"] == 1/3 and result["reasons"]["loading"] == 1
+
+
 @pytest.mark.parametrize("change", [dict(source=2), dict(age_us=150001), dict(layout=1),
                                     dict(completed=0), dict(pending=1), dict(blocks=1201)])
 def test_no_stale_or_unmatched_decisions(change):

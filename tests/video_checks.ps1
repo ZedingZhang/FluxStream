@@ -20,3 +20,16 @@ if ((Get-QpDecision $cases).usable) {throw 'An insignificant gain was accepted'}
 $cases.right.right_mse = 10
 $cases.right.left_mse = 9
 if ((Get-QpDecision $cases).usable) {throw 'Priority did not follow selection'}
+
+$frames = @(@{ frame = 8; capture_us = 1900; bytes = 360 })
+$decisions = @(@{ frame = 8; capture_us = 1900; phase = 'live'; reason = 'applied'; blocks = '0' })
+if (Get-EncodedSelectionCount $decisions $frames) { throw 'An empty ROI counted toward package acceptance' }
+$decisions[0].blocks = '16'
+if ((Get-EncodedSelectionCount $decisions $frames) -ne 1) { throw 'Missing real ROI' }
+$frames[0].frame = 9
+try {
+    $null = Get-EncodedSelectionCount $decisions $frames
+    throw 'Mismatched frame accepted'
+} catch {
+    if ($_.Exception.Message -notlike 'Unmatched AI frame*') { throw }
+}

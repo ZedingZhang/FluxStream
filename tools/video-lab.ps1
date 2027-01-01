@@ -217,6 +217,23 @@ function Test-QpExperiment {
     Write-Host "QP swap passed: left gain $($checks.left_gain_pct)%, right gain $($checks.right_gain_pct)%"
 }
 
+# A completed inference can legitimately select no blocks. Count only
+# nonempty regions paired with the actual encoded access unit.
+function Get-EncodedSelectionCount($Decisions, $Encoded) {
+    if ($Decisions.Count -ne $Encoded.Count) { throw 'AI and encoder trace lengths differ.' }
+    $count = 0
+    for ($i = 0; $i -lt $Decisions.Count; ++$i) {
+        $decision = $Decisions[$i]
+        $frame = $Encoded[$i]
+        if ($decision.frame -ne $frame.frame -or $decision.capture_us -ne $frame.capture_us -or
+            [long]$frame.bytes -le 0) { throw "Unmatched AI frame at index $i." }
+        if ($decision.phase -ceq 'live' -and $decision.reason -ceq 'applied' -and [int]$decision.blocks -gt 0) {
+            ++$count
+        }
+    }
+    return $count
+}
+
 function Get-QpDecision($Results) {
     $off, $zero, $left, $right = $Results.off, $Results.zero, $Results.left, $Results.right
     $rates = $Results.Values | ForEach-Object { $_.actual_kbps } | Measure-Object -Minimum -Maximum

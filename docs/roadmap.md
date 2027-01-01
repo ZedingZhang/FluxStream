@@ -56,7 +56,7 @@ FluxStream/
 
 ## 快速验证约定
 
-以下命令在已启用 MSVC x64 的项目根目录 PowerShell 中运行。当前 lab 脚本支持 doctor、capture、encoder-probe、qp-check、local-video、rtc-smoke、rate-step、rtc-gpu、rtc-interaction、ai-overload、quality-baseline 和 quality-final。
+以下命令在已启用 MSVC x64 的项目根目录 PowerShell 中运行。当前 lab 脚本支持 doctor、capture、encoder-probe、qp-check、local-video、rtc-smoke、rate-step、rtc-gpu、rtc-interaction、ai-overload、quality-baseline、quality-final 和 soak。
 
 ```powershell
 cmake --preset win-release
@@ -75,7 +75,7 @@ pwsh -File tools/lab.ps1 -Case rtc-interaction
 pwsh -File tools/lab.ps1 -Case quality-baseline
 ```
 
-验证脚本负责启动与关闭测试程序，限制运行时长，将日志和结果保存到 `runs/<run_id>/`。local-video、rtc-smoke、rate-step、rtc-gpu 和 rtc-interaction 场景会启动 Host 和 Viewer 两个独立进程。每周工作结束时保存能运行的版本、环境清单和一次基准。单元测试可以在无桌面环境运行，WGC 与呈现测试需要交互式桌面。
+验证脚本负责启动与关闭测试程序，限制运行时长，将日志和结果保存到 `runs/<run_id>/`。local-video、rtc-smoke、rate-step、rtc-gpu、rtc-interaction、ai-overload、quality-final 和 soak 场景会启动 Host 和 Viewer 两个独立进程。每周工作结束时保存能运行的版本、环境清单和一次基准。单元测试可以在无桌面环境运行，WGC 与呈现测试需要交互式桌面。
 
 ## 阶段 1 · W01 · 可重复的采集源
 
@@ -313,7 +313,7 @@ W07 完成[授权交互和 200 次操作回放](week-07.md)。1080p60 同机实�
 ### 自动化场景验收
 
 - [x] `pwsh -File tools/lab.ps1 -Case quality-final` 生成码率配对、字符错误率、背景保真度、AI 延迟增量和三次重复结果。见[实测与限制](week-11.md)和[本机交互报告](samples/quality-final.html)。
-- [ ] `pwsh -File tools/lab.ps1 -Case soak -Minutes 30` 无崩溃、资源耗尽或无限队列，生成帧率、内存、显存和候选路径报告。
+- [x] `pwsh -File tools/lab.ps1 -Case soak -Minutes 30` 无崩溃、资源耗尽或无限队列，生成帧率、内存、显存和候选路径报告。见[长测记录与失败说明](week-12.md)和[本机交互报告](samples/soak.html)。
 
 ### 人工验收
 
