@@ -11,10 +11,17 @@ namespace flux::roi {
 
 using Microsoft::WRL::ComPtr;
 
-inline void check(HRESULT result)
+// These helpers run both in the host and in the optional AI DLL. Preserve
+// the failing call and HRESULT until the owning side can report them.
+struct ShaderError final : std::runtime_error {
+    ShaderError(const char* stage, HRESULT code) : std::runtime_error(stage), hr(code) {}
+    HRESULT hr;
+};
+
+inline void check(HRESULT result, const char* stage)
 {
     if (FAILED(result))
-        throw std::runtime_error("ROI D3D11 initialization failed");
+        throw ShaderError(stage, result);
 }
 
 inline ComPtr<ID3D11Texture2D> texture(ID3D11Device* device, unsigned w, unsigned h,
@@ -31,7 +38,7 @@ inline ComPtr<ID3D11Texture2D> texture(ID3D11Device* device, unsigned w, unsigne
         desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     }
     ComPtr<ID3D11Texture2D> result;
-    check(device->CreateTexture2D(&desc, nullptr, &result));
+    check(device->CreateTexture2D(&desc, nullptr, &result), "roi_texture");
     return result;
 }
 
@@ -43,10 +50,11 @@ public:
     {
         ComPtr<ID3DBlob> code;
         check(D3DCompile(source, std::strlen(source), nullptr, nullptr, nullptr, "main", "cs_5_0",
-                         D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, nullptr));
-        check(device->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader_));
+                         D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, nullptr), "roi_shader_compile");
+        check(device->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader_),
+              "roi_shader_create");
         device->GetImmediateContext(&context);
-        check(context.As(&guard_));
+        check(context.As(&guard_), "roi_multithread");
         guard_->SetMultithreadProtected(TRUE);
     }
 

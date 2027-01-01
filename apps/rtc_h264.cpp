@@ -1,4 +1,5 @@
 #include "rtc_h264.h"
+#include "session/startup.h"
 
 #include <winrt/base.h>
 #include <cstring>
@@ -11,6 +12,7 @@ RtcH264::RtcH264(const std::filesystem::path& directory, unsigned fps, bool hard
     : fps_(fps), hardware_(hardware)
 {
     gpu_ = create_device();
+    startup::device("device_created", gpu_.device.Get());
     // NvEncoder enables ID3D11Multithread protection before the producer starts.
     ai_.open(gpu_.device.Get(), options.plan, directory, options.mode);
     EncoderConfig config{.width = FR_WIDTH, .height = FR_HEIGHT, .bitrate = bitrate_, .fps = fps_,
@@ -29,8 +31,13 @@ RtcH264::RtcH264(const std::filesystem::path& directory, unsigned fps, bool hard
     desc.Height = FR_HEIGHT;
     desc.Format = DXGI_FORMAT_NV12;
     desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
-    for (auto& slot : slots_)
-        winrt::check_hresult(gpu_.device->CreateTexture2D(&desc, nullptr, &slot.texture));
+    for (auto& slot : slots_) {
+        const auto result = gpu_.device->CreateTexture2D(&desc, nullptr, &slot.texture);
+        if (FAILED(result)) {
+            startup::failure("encoder_texture", result, gpu_.device.Get());
+            winrt::throw_hresult(result);
+        }
+    }
     if (!directory.empty()) {
         timeline_.exceptions(std::ios::failbit | std::ios::badbit);
         if (options.record && ai_.qp_map_enabled()) {
@@ -94,6 +101,8 @@ void RtcH264::encode(const FrTexture& frame, const FrEncode& input, FrUnit& resu
     auto unit = encoder_->receive(true);
     if (!unit || unit->frame != frame.frame || unit->bytes.size() > UINT32_MAX)
         throw std::runtime_error("Unexpected NVENC output");
+    if (last_.bytes.empty())
+        startup::mark("first_encode", {}, unit->output_us);
     last_ = std::move(*unit);
     if (bitstream_.is_open()) {
         // Diagnostic runs only. AUs and the exact signed map given to NVENC
@@ -149,6 +158,9 @@ FrH264 RtcH264::callbacks()
             try {
                 static_cast<RtcH264*>(ctx)->read(*frame, *out);
                 return 1;
+            } catch (const winrt::hresult_error& error) {
+                startup::failure("encoder_readback", error.code(), static_cast<RtcH264*>(ctx)->gpu_.device.Get());
+                return 0;
             } catch (...) { return 0; }
         },
         [](void* ctx, const FrTexture* frame, const FrEncode* input, FrUnit* out) -> int {
@@ -160,6 +172,9 @@ FrH264 RtcH264::callbacks()
                 return 1;
             } catch (const std::ios_base::failure&) {
                 return FR_REPORT_IO;
+            } catch (const winrt::hresult_error& error) {
+                startup::failure("nvenc_encode", error.code(), static_cast<RtcH264*>(ctx)->gpu_.device.Get());
+                return 0;
             } catch (...) { return 0; }
         },
         nullptr, fps_, int(hardware_), nullptr, nullptr, nullptr

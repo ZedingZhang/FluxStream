@@ -1,8 +1,10 @@
 #include "rtc_receiver.h"
 #include "flux_rtc.h"
+#include "session/startup.h"
 #include "video/decoder.h"
 #include "video/rtc_decoder.h"
 
+#include <winrt/base.h>
 #include <array>
 #include <atomic>
 #include <optional>
@@ -82,10 +84,16 @@ private:
                 result.slice = decoder_->slice();
                 result.array_size = decoder_->array_size();
                 return 1;
+            } catch (const winrt::hresult_error& error) {
+                startup::failure(decoder_ ? "d3d11va_convert" : "d3d11va_initialization",
+                                 error.code(), gpu_.device.Get());
             } catch (...) {
-                busy_[i] = false;
-                return 0;
+                // FFmpeg errors can hide a removed device behind AVERROR.
+                if (const auto hr = gpu_.device->GetDeviceRemovedReason(); FAILED(hr))
+                    startup::failure("decoder_device_removed", hr, gpu_.device.Get());
             }
+            busy_[i] = false;
+            return 0;
         }
         return 0;
     }

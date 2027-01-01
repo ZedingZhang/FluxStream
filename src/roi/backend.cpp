@@ -55,7 +55,7 @@ struct Thumbnail {
     void init(ID3D11Device* device)
     {
         image = texture(device, 960, 544, DXGI_FORMAT_R8_UNORM, D3D11_BIND_UNORDERED_ACCESS);
-        check(device->CreateUnorderedAccessView(image.Get(), nullptr, &target));
+        check(device->CreateUnorderedAccessView(image.Get(), nullptr, &target), "roi_thumbnail_target");
         cuda_check(cudaGraphicsD3D11RegisterResource(&resource, image.Get(), cudaGraphicsRegisterFlagsNone));
         cuda_check(cudaGraphicsResourceSetMapFlags(resource, cudaGraphicsMapFlagsReadOnly));
     }
@@ -218,12 +218,14 @@ class Worker {
     }
 
 public:
-    void init(ID3D11Device* device, const wchar_t* path)
+    void init(ID3D11Device* device, const wchar_t* path, const InitTrace* trace)
     {
         unsigned count = 0;
         cuda_check(cudaD3D11GetDevices(&count, &ordinal_, 1, device, cudaD3D11DeviceListAll));
         require(count == 1);
         cuda_check(cudaSetDevice(ordinal_));
+        if (trace)
+            trace->mapped(device, ordinal_);
         inference_.init(path);
         for (auto& slot : slots_)
             slot.init(device);
@@ -232,7 +234,7 @@ public:
         view.Format = DXGI_FORMAT_R8_UNORM;
         view.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
         view.Texture2D.MipLevels = 1;
-        check(device->CreateShaderResourceView(scratch_.Get(), &view, &luma_));
+        check(device->CreateShaderResourceView(scratch_.Get(), &view, &luma_), "roi_luma_view");
         shader_.init(device, R"(
             Texture2D<float> src : register(t0);
             RWTexture2D<unorm float> dst : register(u0);
@@ -286,12 +288,14 @@ public:
 
 } // namespace
 
-extern "C" __declspec(dllexport) bool flux_ai_open_v1(ID3D11Device* device, const wchar_t* path,
-                                                      Backend* out) noexcept
+extern "C" __declspec(dllexport) bool flux_ai_open_v2(ID3D11Device* device, const wchar_t* path,
+                                                      Backend* out, const InitTrace* trace) noexcept
 {
+    // Report the original error before releasing the partially built worker.
+    std::unique_ptr<Worker> worker;
     try {
-        auto worker = std::make_unique<Worker>();
-        worker->init(device, path);
+        worker = std::make_unique<Worker>();
+        worker->init(device, path, trace);
         *out = {
             worker.release(),
             [](void* p, ID3D11Texture2D* image, unsigned ms) noexcept {
@@ -303,10 +307,21 @@ extern "C" __declspec(dllexport) bool flux_ai_open_v1(ID3D11Device* device, cons
             [](void* p) noexcept { delete static_cast<Worker*>(p); }
         };
         return true;
+    } catch (const ShaderError& error) {
+        if (trace)
+            trace->failure(error.what(), error.hr, device);
+        std::fprintf(stderr, "ROI: %s HRESULT 0x%08lX\n", error.what(), static_cast<unsigned long>(error.hr));
+        return false;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "ROI: %s\n", error.what());
         return false;
     }
+}
+
+extern "C" __declspec(dllexport) bool flux_ai_open_v1(ID3D11Device* device, const wchar_t* path,
+                                                      Backend* out) noexcept
+{
+    return flux_ai_open_v2(device, path, out, nullptr);
 }
 
 } // namespace flux::roi

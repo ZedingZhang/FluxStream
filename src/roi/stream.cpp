@@ -1,12 +1,27 @@
 #include "stream.h"
+#include "session/startup.h"
 
 #include <algorithm>
+#include <bit>
 #include <format>
 #include <string>
 
 namespace flux::roi {
 namespace {
 constexpr Map plain{};
+
+constexpr InitTrace initTrace{
+    [](ID3D11Device* device, int ordinal) noexcept {
+        try {
+            startup::mark("cuda_mapping", std::format("{}|{}", ordinal, startup::luid(device)));
+        } catch (...) {
+            startup::mark("cuda_mapping", "na");
+        }
+    },
+    [](const char* stage, HRESULT hr, ID3D11Device* device) noexcept {
+        startup::failure(stage, hr, device);
+    }
+};
 
 HMODULE load_plugin()
 {
@@ -21,6 +36,17 @@ HMODULE load_plugin()
 #else
     return nullptr;
 #endif
+}
+
+Backend open_backend(HMODULE library, ID3D11Device* device, const wchar_t* plan)
+{
+    Backend result{};
+    if (const auto init = std::bit_cast<OpenBackendV2>(GetProcAddress(library, "flux_ai_open_v2")))
+        return init(device, plan, &result, &initTrace) ? result : Backend{};
+    // Older plugins have no mapping diagnostics. Never retry a failed v2
+    // initialization through v1.
+    const auto legacy = std::bit_cast<OpenBackend>(GetProcAddress(library, "flux_ai_open_v1"));
+    return legacy && legacy(device, plan, &result) ? result : Backend{};
 }
 
 // Only --ai-test changes metadata or delays a CUDA completion. The transport
@@ -71,6 +97,7 @@ void Stream::open(ID3D11Device* device, const std::filesystem::path& plan,
 {
     if (plan.empty())
         return;
+    startup::mark("ai_load_start");
     mode_ = mode;
     if (!directory.empty()) {
         log_.exceptions(std::ios::failbit | std::ios::badbit);
@@ -86,13 +113,17 @@ void Stream::open(ID3D11Device* device, const std::filesystem::path& plan,
             loader_ = std::thread([this, device, plan] {
                 try {
                     library_ = load_plugin();
-                    if (library_) {
-                        const auto init = reinterpret_cast<OpenBackend>(GetProcAddress(library_, "flux_ai_open_v1"));
-                        if (init && !init(device, plan.c_str(), &backend_))
-                            backend_ = {};
-                    }
+                    if (library_)
+                        backend_ = open_backend(library_, device, plan.c_str());
                 } catch (...) {
                     // Failure to resolve the optional plugin leaves backend_ empty.
+                }
+                if (backend_.context)
+                    startup::mark("ai_loaded");
+                else {
+                    startup::mark("ai_failed", library_ ? "load" : "plugin");
+                    if (const auto hr = device->GetDeviceRemovedReason(); FAILED(hr))
+                        startup::failure("ai_device_removed", hr, device);
                 }
                 loaded_ = true;
             });
@@ -100,6 +131,8 @@ void Stream::open(ID3D11Device* device, const std::filesystem::path& plan,
             failure_ = "plugin";
         }
     }
+    if (!failure_.empty())
+        startup::mark("ai_failed", failure_);
     mapped_ = failure_.empty() && mode != Mode::observe;
     monitor_ = failure_.empty();
     status_ = monitor_ ? Status::loading : Status::fallback;
@@ -108,6 +141,7 @@ void Stream::open(ID3D11Device* device, const std::filesystem::path& plan,
 void Stream::unsupported()
 {
     failure_ = "qp_unsupported";
+    startup::mark("ai_failed", failure_);
     mapped_ = false;
     monitor_ = false;
     status_ = Status::fallback;
@@ -126,8 +160,10 @@ std::span<const std::int8_t> Stream::select(ID3D11Texture2D* image, Frame frame)
     }
     Timing timing{};
     int done = policy_.pending() && failure_.empty() ? backend_.poll(backend_.context, completed_.data(), &timing) : 0;
-    if (done < 0)
+    if (done < 0) {
+        startup::mark("ai_failed", "poll");
         failure_ = "runtime";
+    }
     const auto now = now_us();
     frame.revision = revision_.load();
     std::string_view phase = "live";
@@ -147,6 +183,7 @@ std::span<const std::int8_t> Stream::select(ID3D11Texture2D* image, Frame frame)
     if (decision.accepted)
         ready_ = completed_;
     if (decision.start && !backend_.start(backend_.context, image, delay)) {
+        startup::mark("ai_failed", "start");
         failure_ = "runtime";
         decision = {failure_};
     }
@@ -160,10 +197,16 @@ std::span<const std::int8_t> Stream::select(ID3D11Texture2D* image, Frame frame)
               decision.reason == "loading" || decision.reason == "warming" ||
               decision.reason == "pending" ? Status::loading : Status::fallback;
     const Map& result = apply ? ready_ : plain;
+    const auto selected = apply && (log_.is_open() || !nonempty_) ?
+        std::count(result.begin(), result.end(), delta) : 0;
+    if (!nonempty_ && selected) {
+        nonempty_ = true;
+        startup::mark("roi_nonempty", {}, now);
+    }
     if (log_.is_open()) {
         log_ << std::format("{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
             frame.id, frame.sampled, now, phase, decision.reason, decision.source, decision.age,
-            std::count(result.begin(), result.end(), delta), int(decision.start), int(done > 0),
+            selected, int(decision.start), int(done > 0),
             int(decision.accepted), int(policy_.pending()), timing.slot, timing.map_us, timing.unmap_us,
             timing.gpu_us, timing.total_us, frame.view.layout, frame.revision, frame.w, frame.h, int(frame.view.valid));
         if (mode_ == Mode::test && (decision.accepted || !failure_.empty()))

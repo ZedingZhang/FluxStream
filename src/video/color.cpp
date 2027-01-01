@@ -1,4 +1,5 @@
 #include "color.h"
+#include "session/startup.h"
 
 #include <stdexcept>
 #include <utility>
@@ -16,7 +17,7 @@ constexpr auto outputSpace = DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709;
 }
 
 ColorConverter::ColorConverter(const Device& gpu, unsigned width, unsigned height, unsigned fps)
-    : width_(width), height_(height)
+    try : width_(width), height_(height)
 {
     if (!fps || !width || !height || (width | height) % 2)
         throw std::invalid_argument("NV12 requires positive, even dimensions");
@@ -56,6 +57,9 @@ ColorConverter::ColorConverter(const Device& gpu, unsigned width, unsigned heigh
     D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC view{};
     view.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
     check_hresult(video_->CreateVideoProcessorOutputView(output_.Get(), formats_.Get(), &view, &outputView_));
+} catch (const winrt::hresult_error& error) {
+    startup::failure("color_converter_init", error.code(), gpu.device.Get());
+    throw;
 }
 
 ID3D11Texture2D* ColorConverter::convert(ID3D11Texture2D* bgra)

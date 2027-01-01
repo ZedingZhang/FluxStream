@@ -5,6 +5,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "session/startup.h"
 #include <d2d1.h>
 #include <dwrite.h>
 #include <wrl/client.h>
@@ -79,9 +80,13 @@ Frame make_frame(std::uint32_t frame, std::uint8_t epoch, std::uint32_t seed, in
     return data;
 }
 
-void check(HRESULT hr)
+void check(HRESULT hr, std::string_view stage = "canvas_init", IDXGISurface* surface = nullptr)
 {
     if (FAILED(hr)) {
+        ComPtr<ID3D11Device> device;
+        if (surface)
+            surface->GetDevice(IID_PPV_ARGS(&device));
+        startup::failure(stage, hr, device.Get());
         throw std::runtime_error(std::format("Canvas HRESULT 0x{:08X}", static_cast<unsigned>(hr)));
     }
 }
@@ -151,8 +156,8 @@ struct Canvas::Impl {
         const auto props = D2D1::RenderTargetProperties(
             D2D1_RENDER_TARGET_TYPE_DEFAULT,
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), 96, 96);
-        check(factory->CreateDxgiSurfaceRenderTarget(surface, &props, target.GetAddressOf()));
-        check(target->CreateSolidColorBrush(ColorF(ink), brush.GetAddressOf()));
+        check(factory->CreateDxgiSurfaceRenderTarget(surface, &props, target.GetAddressOf()), "canvas_target", surface);
+        check(target->CreateSolidColorBrush(ColorF(ink), brush.GetAddressOf()), "canvas_brush", surface);
         target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         bound = surface;
     }
@@ -419,7 +424,7 @@ void Canvas::render(IDXGISurface* surface, std::uint32_t frameId, std::uint8_t e
     const auto result = target->EndDraw();
     if (FAILED(result)) {
         reset();
-        check(result);
+        check(result, "canvas_end_draw", surface);
     }
 }
 

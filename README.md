@@ -2,9 +2,11 @@
 
 Windows 低延迟远程桌面原型，首版在一台电脑上用两个进程演示。Host 只采集自绘的测试画布，经 NVENC 编码和 WebRTC 回环发送。Viewer 用 D3D11VA 解码。Host 授权后，Viewer 可以操作画布，控制范围不延伸到其他应用。
 
-[**观看 90 秒演示**](docs/media/fluxstream-demo.mp4) · [**第 12 周实测与复现**](docs/week-12.md) · [**30 分钟报告**](docs/samples/soak.html) · [**文字画质报告**](docs/samples/quality-final.html)
+[**观看 90 秒演示**](docs/media/fluxstream-demo.mp4) · [**第 13 周首帧实测**](docs/week-13.md) · [**第 12 周实测与复现**](docs/week-12.md) · [**30 分钟报告**](docs/samples/soak.html) · [**文字画质报告**](docs/samples/quality-final.html)
 
 [![FluxStream 本机双窗口演示，点击查看视频](docs/images/demo-preview.png)](docs/media/fluxstream-demo.mp4)
+
+**第 13 周新增双端启动诊断。** RTX 3060 单机首批 40/40 完成呈现。最终构建的两批复测分别在第 4、5 次遇到设备挂起，均已连接但尚未采集到首帧，脚本自动停测。根因仍未确定。[分组结果与故障注入](docs/week-13.md) · [首次中断](docs/samples/startup-incident.csv) · [再次中断](docs/samples/startup-repeat.csv)。
 
 **第 12 周完成打包和稳定性验证。** RTX 3060 开启 AI 连续运行 30 分钟，1080p60 回环平均呈现 59.74 个不同帧/s，采集到提交 p95 为 13.23 ms，两进程专用内存合计增长 2.44 MiB。保留了首次未出帧的连接失败。 在 GitHub 下载 MP4 或 HTML 后可离线打开。
 
@@ -110,6 +112,10 @@ Viewer 等待 Host 最长约 10 秒。任意一端按 `Esc` 或关闭窗口后�
 单独运行 `Host.exe` 可打开第 1 周的本机预览。拖动画布、遮挡源窗口或调整预览大小可检查采集范围与等比缩放。
 
 ## 诊断与验收
+
+### 首帧与连续启动
+
+准备好 WebRTC 和[本机 AI 引擎](ml/README.md#导出和验证实时引擎)后，运行 `pwsh -NoProfile -File tools/lab.ps1 -Case startup-matrix`。默认覆盖 30 / 60 fps、AI 开关各 10 次和两个独立故障场景。结果见运行目录的 `report.md` 和 `startup.json`。[计时定义、开机后首跑标记与异常处理](docs/week-13.md#如何复现)。
 
 ### 在实时视频中启用文字增强
 

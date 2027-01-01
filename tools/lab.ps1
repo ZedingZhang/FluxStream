@@ -1,12 +1,13 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [ValidateSet('doctor', 'capture', 'encoder-probe', 'qp-check', 'local-video', 'rtc-smoke', 'rate-step', 'rtc-gpu', 'rtc-interaction', 'ai-overload', 'quality-baseline', 'quality-final', 'soak')] [string]$Case = 'doctor',
+    [ValidateSet('doctor', 'capture', 'encoder-probe', 'qp-check', 'local-video', 'rtc-smoke', 'rate-step', 'rtc-gpu', 'rtc-interaction', 'ai-overload', 'quality-baseline', 'quality-final', 'soak', 'startup-matrix')] [string]$Case = 'doctor',
     [ValidateRange(15, 600)] [int]$Seconds = 180,
     [ValidateRange(10, 120)] [int]$ResizeCount = 10,
     [uint32]$Seed = 1337,
     [string]$Resume,
-    [ValidateRange(1, 30)] [int]$Minutes = 30
+    [ValidateRange(1, 30)] [int]$Minutes = 30,
+    [switch]$FirstAfterBoot
 )
 
 Set-StrictMode -Version Latest
@@ -171,6 +172,7 @@ function Test-LabCapture([string]$Directory) {
 }
 
 if (!(Test-Path -LiteralPath $hostExe)) { throw "Build $preset first. Missing $hostExe" }
+if ($Case -ne 'startup-matrix' -and $FirstAfterBoot) { throw '-FirstAfterBoot is only valid for startup-matrix.' }
 if ($Case -ne 'soak' -and $PSBoundParameters.ContainsKey('Minutes')) { throw '-Minutes is only valid for soak.' }
 if ($Case -eq 'rtc-gpu') {
     if ($PSBoundParameters.ContainsKey('ResizeCount') -or $Seed -ne 1337) {
@@ -178,7 +180,7 @@ if ($Case -eq 'rtc-gpu') {
     }
     if (!$PSBoundParameters.ContainsKey('Seconds')) { $Seconds = 30 }
 }
-if ($Case -in 'rtc-smoke','rate-step','rtc-interaction','ai-overload','quality-baseline','quality-final','soak' -and ($PSBoundParameters.ContainsKey('ResizeCount') -or
+if ($Case -in 'rtc-smoke','rate-step','rtc-interaction','ai-overload','quality-baseline','quality-final','soak','startup-matrix' -and ($PSBoundParameters.ContainsKey('ResizeCount') -or
     $PSBoundParameters.ContainsKey('Seconds') -or $PSBoundParameters.ContainsKey('Seed'))) {
     throw "$Case uses a fixed sequence. Omit -Seconds, -ResizeCount and -Seed."
 }
@@ -212,12 +214,12 @@ if (Test-Path -LiteralPath "$build/CMakeCache.txt") {
 $dependencies = Get-Content -LiteralPath "$root/deps.lock.json" -Raw | ConvertFrom-Json
 $videoBin = "$root/out/tools/ffmpeg-$($dependencies.ffmpeg.version)-essentials_build/bin"
 $qualityPython = ''
-if ($Case -in 'quality-final','soak') {
+if ($Case -in 'quality-final','soak','startup-matrix') {
     $qualityPython = if ($env:FLUXSTREAM_PYTHON) { (Resolve-Path -LiteralPath $env:FLUXSTREAM_PYTHON).Path }
         elseif (Test-Path "$root/.venv/Scripts/python.exe") { "$root/.venv/Scripts/python.exe" }
         elseif (Test-Path "$root/out/tools/ml/venv/Scripts/python.exe") { "$root/out/tools/ml/venv/Scripts/python.exe" }
         elseif ($Case -eq 'quality-final') { throw 'Set FLUXSTREAM_PYTHON to the project ML environment.' }
-        else { '' } # The soak verifier can also run with system Python.
+        else { '' } # The soak and startup verifiers can also run with system Python.
 }
 if ($Case -in 'quality-baseline','quality-final') {
     if ($Case -eq 'quality-baseline') { $qualityPython = "$root/out/tools/quality/python/python.exe" }
@@ -243,9 +245,9 @@ if ($tools.git -and (Test-Path -LiteralPath "$root/.git")) {
     $git.revision = Invoke-LabProcess $tools.git.path @('rev-parse', 'HEAD')
     $git.dirty = [bool](Invoke-LabProcess $tools.git.path @('status', '--porcelain'))
 }
-if ($Case -eq 'soak') {
+if ($Case -in 'soak','startup-matrix') {
     if (!$tools.python) { throw 'Set FLUXSTREAM_PYTHON to a Python 3.10+ executable.' }
-    $soakPython = $tools.python.path
+    $reportPython = $tools.python.path
 }
 $gpu = Invoke-LabProcess $hostExe @('--diagnose') | ConvertFrom-Json
 $manifest = [ordered]@{
@@ -261,12 +263,12 @@ $manifest = [ordered]@{
     gpu = $gpu; fonts = @(Get-LabFonts); tools = $tools
     dependencies = $dependencies
 }
-if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction','ai-overload','quality-final','soak') {
+if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction','ai-overload','quality-final','soak','startup-matrix') {
     $bridge = Join-Path $build 'flux_rtc.dll'
     if ($cache['FLUXSTREAM_RTC'] -ne 'ON' -or !(Test-Path -LiteralPath $bridge) -or !$manifest.viewer_sha256) {
         throw 'Rebuild Host and Viewer with FLUXSTREAM_RTC enabled.'
     }
-    $manifest.trials = switch ($Case) { 'rate-step' { 1 } 'rtc-smoke' { 10 } 'rtc-gpu' { 4 } 'rtc-interaction' { 2 } 'ai-overload' { 3 } 'quality-final' { 3 } 'soak' { 2 } }
+    $manifest.trials = switch ($Case) { 'rate-step' { 1 } 'rtc-smoke' { 10 } 'rtc-gpu' { 4 } 'rtc-interaction' { 2 } 'ai-overload' { 3 } 'quality-final' { 3 } 'soak' { 2 } 'startup-matrix' { 40 } }
     $manifest.bridge_sha256 = (Get-FileHash -LiteralPath $bridge).Hash
     $manifest.compile_flags = @($cache['CMAKE_CXX_FLAGS'], $cache['CMAKE_CXX_FLAGS_RELEASE'])
     $manifest.bridge_build_sha256 = (Get-FileHash -LiteralPath "$root/rtc_bridge/BUILD.gn").Hash
@@ -274,7 +276,7 @@ if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction','ai-overload',
     $tools.clang = @{ version = $dependencies.webrtc_sdk.clang_version }
     foreach ($tool in $tools.Values) { if ($tool) { $tool.Remove('path') } }
 }
-if ($Case -in 'ai-overload','quality-final','soak') {
+if ($Case -in 'ai-overload','quality-final','soak','startup-matrix') {
     $plan = "$root/out/models/text-roi-v1/text-roi.plan"
     $plugin = "$build/ai/flux_ai.dll"
     if ($cache['FLUXSTREAM_TENSORRT'] -ne 'ON' -or !(Test-Path $plan) -or !(Test-Path $plugin)) {
@@ -287,9 +289,15 @@ if ($Case -eq 'quality-baseline') {
     $manifest.trials = 3
     foreach ($tool in $tools.Values) { if ($tool) { $tool.Remove('path') } }
 }
-if ($Case -in 'quality-final','soak') {
+if ($Case -in 'quality-final','soak','startup-matrix') {
     $model = Get-Content -Raw "$root/out/models/text-roi-v1/metrics.json" | ConvertFrom-Json
     if (!$model.passed -or $manifest.plan_sha256 -ne $model.sha256.'text-roi.plan') { throw 'Unexpected TensorRT plan' }
+}
+if ($Case -eq 'startup-matrix') {
+    . "$PSScriptRoot/startup-matrix.ps1"
+    Set-StartupManifest
+}
+if ($Case -in 'quality-final','soak') {
     $manifest.warmup_seconds = 30
     $manifest.live = if ($Case -eq 'soak') {
         @{ fps = 60; budget_mbps = 8; ai = 'apply'; reconnect_seconds = 8 }
@@ -310,17 +318,21 @@ if ($Resume) {
     $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$runDir/manifest.json" -Encoding utf8
 }
 Write-Host "GPU: $($gpu | ConvertTo-Json -Compress)"
-if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction','ai-overload','quality-final','soak') {
+if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction','ai-overload','quality-final','soak','startup-matrix') {
     . "$PSScriptRoot/local-video.ps1"
     . "$PSScriptRoot/rtc-smoke.ps1"
-    if ($Case -in 'rtc-gpu','rtc-interaction','ai-overload','quality-final','soak') {
+    if ($Case -in 'rtc-gpu','rtc-interaction','ai-overload','quality-final','soak','startup-matrix') {
         if (!$gpu.wgc_supported -or !$gpu.d3d11va_h264_nv12) { throw 'WGC or D3D11 H.264 NV12 unavailable' }
     }
-    if ($Case -eq 'soak') {
+    if ($Case -eq 'startup-matrix') {
+        . "$PSScriptRoot/rtc-gpu.ps1"
+        Push-Location $root
+        try { Invoke-StartupMatrix $reportPython } finally { Pop-Location }
+    } elseif ($Case -eq 'soak') {
         . "$PSScriptRoot/rtc-gpu.ps1"
         . "$PSScriptRoot/soak.ps1"
         Push-Location $root
-        try { Invoke-Soak $soakPython } finally { Pop-Location }
+        try { Invoke-Soak $reportPython } finally { Pop-Location }
     } elseif ($Case -eq 'quality-final') {
         . "$PSScriptRoot/rate-step.ps1"
         . "$PSScriptRoot/rtc-gpu.ps1"

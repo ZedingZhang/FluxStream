@@ -1,5 +1,6 @@
 #include "decoder.h"
 #include "annex_b.h"
+#include "session/startup.h"
 
 #include <d3d11_1.h>
 #include <winrt/base.h>
@@ -232,6 +233,8 @@ ID3D11Texture2D* HardwareDecoder::decode(std::span<const std::uint8_t> annexB, s
     if (f.color_range != AVCOL_RANGE_MPEG || f.colorspace != AVCOL_SPC_BT709 ||
         f.color_primaries != AVCOL_PRI_BT709 || f.color_trc != AVCOL_TRC_BT709)
         throw std::runtime_error("Expected BT.709 limited-range H.264");
+    if (!s.count)
+        startup::mark("first_decode", {}, s.decoded);
     s.convert(dst);
     // Both decode and blit use the same immediate context. Return the slice to
     // FFmpeg only after the blit into our separate BGRA texture has been issued.

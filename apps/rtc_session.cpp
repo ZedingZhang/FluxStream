@@ -3,6 +3,7 @@
 #include "rtc_h264.h"
 #include "rtc_input.h"
 #include "rtc_trace.h"
+#include "session/startup.h"
 #include "session/video_progress.h"
 #include "video/color.h"
 #include "flux_rtc.h"
@@ -19,6 +20,7 @@
 #include <cstring>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -32,6 +34,23 @@ namespace fs = std::filesystem;
 constexpr unsigned width = 1280, height = 720, stride = width * 4;
 
 struct BridgeFailure { const char* reason; };
+
+// Only the lab opts a specific child process into an injected failure.
+const char* startup_test(bool host)
+{
+    wchar_t value[32]{};
+    const auto length = GetEnvironmentVariableW(L"FLUXSTREAM_STARTUP_TEST", value, std::size(value));
+    if (!length || length >= std::size(value))
+        return nullptr;
+    const std::wstring_view test(value, length);
+    if (host && test == L"init_failure") {
+        startup::failure("test_device_init", E_FAIL);
+        return "test_init_failure";
+    }
+    if (!host && test == L"early_exit")
+        return "test_early_exit";
+    return nullptr;
+}
 
 const FrApi& bridge()
 {
@@ -197,7 +216,7 @@ struct Report {
     ReadTotals reads{};
     unsigned presented = 0, stale = 0;
     unsigned poolDrops = 0, changes = 0, outstanding = 0;
-    Micros start = now_us(), connected = 0, first = 0, verified = 0;
+    Micros start = now_us(), connected = 0, first = 0, firstPresent = 0, verified = 0;
     unsigned frames = 0, marker = 0, candidatesIn = 0, candidatesOut = 0;
     FrStatus stats{};
 
@@ -237,6 +256,8 @@ struct Report {
                 poolDrops, changes, outstanding);
         }
         if (hardware) {
+            if (!host)
+                out << "\"first_present_ms\":" << (firstPresent ? std::format("{}", firstPresent / 1e3) : "null") << ',';
             out << std::format(
                 "\"motion_open\":{},\"format\":\"{}\",\"cpu_frame_bytes\":{},\"markers\":{},\"marker_bytes\":{},\"presented\":{},"
                 "\"stale_surfaces\":{},\"jitter_buffer_delay_us\":{},\"jitter_emitted\":{},\"processing_delay_us\":{},"
@@ -305,6 +326,11 @@ private:
                 return "signaling_timeout";
             wake.wait(20'000);
         }
+        if (r.hardware && !r.directory.empty()) {
+            startup::mark("pipe_connected");
+            if (const auto reason = startup_test(r.host))
+                return reason;
+        }
         status.phase = RtcPhase::connecting;
         panel.update(status);
         const auto start = now_us();
@@ -337,7 +363,7 @@ private:
             return "peer_creation";
         Micros nextStats = 0;
         VideoProgress progress{start};
-        bool readyWritten = false;
+        bool readyWritten = false, texturePulled = false;
         while (panel.pump()) {
             for (int n = 0; n < 8 && pipe.readable(); ++n) {
                 auto incoming = pipe.receive();
@@ -376,7 +402,9 @@ private:
                     ++r.candidatesOut;
             }
             if (current.connection == FR_CONNECTED && !r.connected) {
-                r.connected = now_us() - r.start;
+                const auto connected = now_us();
+                r.connected = connected - r.start;
+                startup::mark("ice_connected", {}, connected);
                 if (r.host)
                     source.emplace(api, peer.get(), media ? &*media : nullptr, r.capture, r.fps, input);
             }
@@ -398,12 +426,16 @@ private:
                                               : api.pull_frame(peer.get(), pixels.data(), &r.frames);
                 if (pulled < 0)
                     return "unexpected_decoded_frame";
-                if (pulled && !current.paused) {
+                if (pulled) {
                     pulledAt = now_us();
                     if (r.hardware) {
-                        if (!r.first)
+                        if (!texturePulled) {
+                            startup::mark("texture_pulled", {}, pulledAt);
+                            texturePulled = true;
+                        }
+                        if (!current.paused && !r.first)
                             r.first = pulledAt - r.start;
-                    } else {
+                    } else if (!current.paused) {
                         update_image();
                         progress.observe(pulledAt, true);
                     }
@@ -455,7 +487,9 @@ private:
                 }
             }
             if (!r.verified && live && (!r.hardware || r.marker)) {
-                r.verified = now_us() - r.start;
+                const auto verified = now_us();
+                r.verified = verified - r.start;
+                startup::mark("verified", {}, verified);
                 if (r.host && r.h264 && !r.directory.empty()) {
                     commands.exceptions(std::ios::failbit | std::ios::badbit);
                     commands.open(r.file("-commands.csv"));
@@ -531,6 +565,8 @@ private:
     {
         if (receiver) {
             r.outstanding = receiver->in_use();
+            if (const auto returned = trace.first_returned())
+                r.firstPresent = returned - r.start;
             if (const auto gpu = panel.native_device())
                 r.reads = *gpu->reads;
         }
@@ -640,6 +676,8 @@ const char* connect(Report& report, RtcPanel& panel, std::wstring_view name)
     } catch (const ProtocolError&) {
         return "invalid_signaling";
     } catch (const winrt::hresult_error& e) {
+        const auto gpu = panel.native_device();
+        startup::failure("graphics_error", e.code(), gpu ? gpu->device.Get() : nullptr);
         std::fprintf(stderr, "Graphics failure %lx %ls\n", static_cast<long>(e.code()), e.message().c_str());
         return "graphics_error";
     } catch (const std::invalid_argument&) {
@@ -654,6 +692,7 @@ const char* connect(Report& report, RtcPanel& panel, std::wstring_view name)
 
 int run_rtc(int argc, wchar_t** argv, RtcReceiverFactory createReceiver, RtcCapture capture)
 {
+    const auto entry = now_us();
     const bool host = !createReceiver;
     const bool hardware = std::wstring_view(argv[1]) == L"--rtc-gpu";
     const bool h264 = hardware || std::wstring_view(argv[1]) == L"--rtc-h264";
@@ -681,6 +720,8 @@ int run_rtc(int argc, wchar_t** argv, RtcReceiverFactory createReceiver, RtcCapt
                       createReceiver, hardware ? capture : nullptr, hardware, rate == L"60" ? 60u : 30u, plan, aiMode};
         if (argc > dirIndex && !fs::is_directory(report.directory))
             throw std::invalid_argument("Missing output directory");
+        if (hardware && !report.directory.empty())
+            startup::open(report.directory, host, entry);
         winrt::check_bool(SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2));
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
         RtcPanel panel(host, h264, hardware ? report.fps : 0);
@@ -705,10 +746,14 @@ int run_rtc(int argc, wchar_t** argv, RtcReceiverFactory createReceiver, RtcCapt
                     MsgWaitForMultipleObjectsEx(0, nullptr, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             }
         }
+        startup::mark("exit", reason);
         return success ? 0 : 1;
+    } catch (const winrt::hresult_error& e) {
+        startup::failure("startup_or_report_failure", e.code());
     } catch (...) {
-        std::fputs("RTC: startup_or_report_failure\n", stderr);
     }
+    startup::mark("exit", "startup_or_report_failure");
+    std::fputs("RTC: startup_or_report_failure\n", stderr);
     return 1;
 }
 } // namespace flux

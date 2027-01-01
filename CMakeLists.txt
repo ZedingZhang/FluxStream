@@ -32,6 +32,7 @@ if(WIN32)
         src/capture/device.cpp
         src/capture/timing.cpp
         src/session/pipe.cpp
+        src/session/startup.cpp
         src/video/display.cpp
         src/video/readback.cpp)
     target_include_directories(flux_desktop PUBLIC src)
@@ -101,6 +102,9 @@ if(BUILD_TESTING)
         add_executable(decoder_tests tests/decoder.cpp)
         target_link_libraries(decoder_tests PRIVATE flux_decoder)
         add_test(NAME decoder COMMAND decoder_tests)
+        add_executable(startup_tests tests/startup.cpp)
+        target_link_libraries(startup_tests PRIVATE flux_desktop)
+        add_test(NAME startup.trace COMMAND startup_tests)
         add_executable(timestamp_tests tests/timestamp.cpp)
         target_link_libraries(timestamp_tests PRIVATE flux_desktop)
         add_test(NAME timestamp COMMAND timestamp_tests)
@@ -117,6 +121,9 @@ if(BUILD_TESTING)
     endif()
     find_program(PWSH_EXECUTABLE pwsh)
     if(PWSH_EXECUTABLE AND WIN32)
+        add_test(NAME startup.launcher COMMAND "${PWSH_EXECUTABLE}" -NoProfile -File
+                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/startup.ps1")
+        set_tests_properties(startup.launcher PROPERTIES TIMEOUT 35)
         add_test(NAME quality_runtime COMMAND "${PWSH_EXECUTABLE}" -NoProfile -File
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/setup-quality.ps1")
         set_tests_properties(quality_runtime PROPERTIES FIXTURES_SETUP quality_env TIMEOUT 900)

@@ -2,6 +2,7 @@
 #include "canvas.h"
 #include "local_video.h"
 #include "capture/window_capture.h"
+#include "session/startup.h"
 #include "session/wakeup.h"
 #include "roi/motion.h"
 #include "video/display.h"
@@ -120,7 +121,7 @@ void run(const Device& gpu, unsigned fps, std::stop_token stop, LocalVideo* loca
     Cadence cadence(start, fps);
     constexpr Micros transitionLimit = 200'000;
     Micros awaitingUntil = start + transitionLimit;
-    bool suspended = false;
+    bool suspended = false, captured = false;
     while (!stop.stop_requested() && pump()) {
         if (local)
             local->poll();
@@ -147,6 +148,10 @@ void run(const Device& gpu, unsigned fps, std::stop_token stop, LocalVideo* loca
         if (!capture.acquire(width, height))
             continue;
         const auto received = now_us();
+        if (!captured) {
+            captured = true;
+            startup::mark("first_capture", {}, received);
+        }
         const bool sampleMotion = monitor && monitor();
         if (sampleMotion)
             motion.sample(gpu.device.Get(), capture.texture());
@@ -173,7 +178,12 @@ void run(const Device& gpu, unsigned fps, std::stop_token stop, LocalVideo* loca
 void run_rtc_capture(const Device& gpu, unsigned fps, std::stop_token stop, const Monitor& monitor,
                      const CanvasSnapshot& snapshot, const RtcCaptureCallback& onFrame)
 {
-    run(gpu, fps, stop, nullptr, monitor, snapshot, onFrame);
+    try {
+        run(gpu, fps, stop, nullptr, monitor, snapshot, onFrame);
+    } catch (const winrt::hresult_error& error) {
+        startup::failure("rtc_capture", error.code(), gpu.device.Get());
+        throw;
+    }
 }
 
 void run_local_capture(const Device& gpu, LocalVideo& local)

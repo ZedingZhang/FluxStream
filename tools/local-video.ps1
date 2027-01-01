@@ -1,5 +1,5 @@
 # Dot-sourced by lab.ps1. Each run owns a private pipe name and fresh files.
-function New-VideoProcess([string]$File, [string[]]$Arguments) {
+function New-VideoProcess([string]$File, [string[]]$Arguments, $Launch, [string]$Injection) {
     $p = [Diagnostics.Process]::new()
     $start = $p.StartInfo
     $start.FileName = $File
@@ -8,7 +8,18 @@ function New-VideoProcess([string]$File, [string[]]$Arguments) {
     $start.CreateNoWindow = $true
     $start.RedirectStandardError = $true
     foreach ($arg in $Arguments) { $start.ArgumentList.Add($arg) }
-    if (!$p.Start()) { throw "Cannot start $File" }
+    if ($Launch) {
+        $null = $start.Environment.Remove('FLUXSTREAM_STARTUP_TEST')
+        if ($Injection) { $start.Environment['FLUXSTREAM_STARTUP_TEST'] = $Injection }
+        $Launch.launch_us = Get-GpuTimeUs
+    }
+    try {
+        if (!$p.Start()) { throw "Cannot start $File" }
+    } catch {
+        $p.Dispose()
+        throw
+    }
+    if ($Launch) { $Launch.pid = $p.Id }
     return @{ process = $p; errors = $p.StandardError.ReadToEndAsync() }
 }
 

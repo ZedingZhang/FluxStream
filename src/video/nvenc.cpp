@@ -1,5 +1,6 @@
 #include "nvenc.h"
 #include "slots.h"
+#include "session/startup.h"
 
 #include <d3d11_4.h>
 #include <nvEncodeAPI.h>
@@ -99,6 +100,11 @@ void NvEncoder::State::check(NVENCSTATUS status, const char* action)
         return;
     if (error)
         std::rethrow_exception(error);
+    // NVENCSTATUS is not an HRESULT. Preserve its own code and query D3D
+    // separately in case the driver failure also invalidated the device.
+    startup::mark("nvenc_failed", std::format("{}|{}", action, static_cast<int>(status)));
+    if (const auto hr = gpu.device->GetDeviceRemovedReason(); FAILED(hr))
+        startup::failure("nvenc_device_removed", hr, gpu.device.Get());
     const char* detail = encoder && api.nvEncGetLastErrorString ? api.nvEncGetLastErrorString(encoder) : nullptr;
     // A failed map or submission can leave a copied slot without an event.
     // Surface that error on every later call instead of waiting for the slot.
@@ -296,7 +302,13 @@ void NvEncoder::State::prepare(Slot& slot)
 NvEncoder::NvEncoder(const Device& gpu, EncoderConfig config)
     : state_(std::make_unique<State>(gpu, config))
 {
-    state_->open();
+    try {
+        state_->open();
+        startup::device("nvenc_device", gpu.device.Get());
+    } catch (const winrt::hresult_error& error) {
+        startup::failure("nvenc_initialization", error.code(), gpu.device.Get());
+        throw;
+    }
 }
 
 NvEncoder::~NvEncoder() = default;

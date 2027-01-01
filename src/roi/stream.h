@@ -42,7 +42,7 @@ private:
     std::atomic<Status> status_{Status::absent};
     std::atomic_uint revision_{};
     std::string_view failure_;
-    bool mapped_ = false;
+    bool mapped_ = false, nonempty_ = false;
     Mode mode_ = Mode::apply;
     Micros first_ = 0;
     std::ofstream log_;

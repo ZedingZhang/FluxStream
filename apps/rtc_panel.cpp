@@ -1,5 +1,6 @@
 #include "rtc_panel.h"
 #include "flux_rtc.h"
+#include "session/startup.h"
 #include "video/display.h"
 #include "video/readback.h"
 
@@ -56,7 +57,7 @@ PhaseLabel describe(RtcPhase phase, bool host)
 // The decoder and this swap chain share a protected immediate context.
 // The UI keeps one GPU copy for repaints after the sink lease is released.
 struct NativePanel {
-    Device gpu = create_device();
+    Device gpu;
     Preview output;
     Readback readback{gpu};
     ComPtr<ID3D11Texture2D> retained;
@@ -64,7 +65,7 @@ struct NativePanel {
     bool hasImage = false, turn = false;
     unsigned lastFrame = 0;
 
-    explicit NativePanel(HWND window) : output(gpu, window, true)
+    NativePanel(const Device& device, HWND window) : gpu(device), output(gpu, window, true)
     {
         ComPtr<ID3D11Multithread> guard;
         check_hresult(gpu.context.As(&guard));
@@ -153,8 +154,16 @@ struct RtcPanel::Impl {
             winrt::throw_last_error();
         const BOOL dark = TRUE;
         DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
-        if (gpuFps && !host)
-            native = std::make_unique<NativePanel>(window);
+        if (gpuFps && !host) {
+            const auto gpu = create_device();
+            startup::device("device_created", gpu.device.Get());
+            try {
+                native = std::make_unique<NativePanel>(gpu, window);
+            } catch (const winrt::hresult_error& e) {
+                startup::failure("viewer_panel_init", e.code(), gpu.device.Get());
+                throw;
+            }
+        }
         set_title();
         ShowWindow(window, SW_SHOWNOACTIVATE);
     }
@@ -291,13 +300,21 @@ struct RtcPanel::Impl {
             view.gpu.context->CopyResource(view.retained.Get(), texture);
             view.hasImage = true;
         }
-        check_hresult(draw(*view.output.prepare_target(), view.video));
+        const auto drawn = draw(*view.output.prepare_target(), view.video);
+        if (FAILED(drawn))
+            startup::failure("viewer_draw", drawn, view.gpu.device.Get());
+        check_hresult(drawn);
         if (snapshot)
             view.readback.save_preview(view.output.surface(), *snapshot);
-        result.present = now_us();
-        view.output.present();
+        try {
+            result.present = now_us();
+            view.output.present();
+            result.returned = now_us();
+        } catch (const winrt::hresult_error& e) {
+            startup::failure("viewer_present", e.code(), view.gpu.device.Get());
+            throw;
+        }
         view.turn = false;
-        result.returned = now_us();
         return result;
     }
 
@@ -318,6 +335,7 @@ struct RtcPanel::Impl {
         }
         const auto result = draw(*screen.Get(), video);
         if (result == D2DERR_RECREATE_TARGET) {
+            startup::failure("panel_draw", result);
             video.Reset();
             screen.Reset();
             InvalidateRect(window, nullptr, FALSE);

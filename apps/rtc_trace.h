@@ -2,6 +2,7 @@
 
 #include "flux_rtc.h"
 #include "rtc_panel.h"
+#include "session/startup.h"
 
 #include <format>
 #include <fstream>
@@ -38,14 +39,24 @@ public:
 
     void frame(const FrDecoded& frame, Micros pull, RtcPanel::Presentation shown)
     {
-        if (frames_.is_open())
-            frames_ << std::format("{},0,{},{},{},{},{},{},{},{},{},{},{},{}\n", shown.frame, frame.rtp,
-                frame.received_us, frame.decoded_us, frame.converted_us, frame.sink_us, pull, shown.draw,
-                shown.present, shown.returned, frame.slice, frame.array_size, shown.response);
+        if (!frames_.is_open())
+            return;
+        if (!firstReturned_) {
+            // Commit both timestamps after success. Never flush a log between
+            // the pre-Present timestamp used for latency and the DXGI call.
+            firstReturned_ = shown.returned;
+            startup::mark("present_call", {}, shown.present);
+            startup::mark("present_return", {}, shown.returned);
+        }
+        frames_ << std::format("{},0,{},{},{},{},{},{},{},{},{},{},{},{}\n", shown.frame, frame.rtp,
+            frame.received_us, frame.decoded_us, frame.converted_us, frame.sink_us, pull, shown.draw,
+            shown.present, shown.returned, frame.slice, frame.array_size, shown.response);
     }
+
+    Micros first_returned() const { return firstReturned_; }
 
 private:
     std::ofstream frames_, stats_;
-    Micros next_ = 0;
+    Micros next_ = 0, firstReturned_ = 0;
 };
 } // namespace flux

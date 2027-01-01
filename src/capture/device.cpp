@@ -1,4 +1,5 @@
 #include "device.h"
+#include "session/startup.h"
 
 #include <dxgi1_6.h>
 #include <winrt/base.h>
@@ -91,11 +92,15 @@ bool supports_h264_nv12(const Device& gpu)
 Device create_device()
 {
     ComPtr<IDXGIFactory6> factory;
-    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))))
+    const auto result = CreateDXGIFactory1(IID_PPV_ARGS(&factory));
+    if (FAILED(result)) {
+        startup::failure("dxgi_factory", result);
         throw std::runtime_error("Unable to create DXGI 1.6 factory");
+    }
 
     constexpr UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
     constexpr UINT nvidia = 0x10de;
+    bool attempted = false;
     for (bool prefer_nvidia : {true, false}) {
         for (UINT i = 0; ; ++i) {
             ComPtr<IDXGIAdapter1> adapter;
@@ -103,12 +108,18 @@ Device create_device()
                 i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&adapter));
             if (hr == DXGI_ERROR_NOT_FOUND)
                 break;
-            if (FAILED(hr))
+            if (FAILED(hr)) {
+                startup::failure("dxgi_enumerate", hr);
                 throw std::runtime_error("Unable to enumerate DXGI adapters");
+            }
 
             DXGI_ADAPTER_DESC1 desc{};
-            if (FAILED(adapter->GetDesc1(&desc)) ||
-                (desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE | DXGI_ADAPTER_FLAG_REMOTE)) ||
+            const auto described = adapter->GetDesc1(&desc);
+            if (FAILED(described)) {
+                startup::failure(std::format("dxgi_descriptor_{}_{}", i, prefer_nvidia ? 1 : 2), described);
+                continue;
+            }
+            if ((desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE | DXGI_ADAPTER_FLAG_REMOTE)) ||
                 (desc.VendorId == nvidia) != prefer_nvidia)
                 continue;
 
@@ -118,8 +129,13 @@ Device create_device()
                 D3D11_SDK_VERSION, &gpu.device, nullptr, &gpu.context);
             if (SUCCEEDED(created))
                 return gpu;
+            // Keep each failure even if another adapter subsequently succeeds.
+            attempted = true;
+            startup::failure(std::format("d3d11_create_{}", i), created);
         }
     }
+    if (!attempted)
+        startup::mark("no_eligible_adapter");
     throw std::runtime_error("No local hardware D3D11 adapter with BGRA and video support");
 }
 

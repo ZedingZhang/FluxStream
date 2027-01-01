@@ -18,6 +18,7 @@ private:
     ComPtr<ID3D11ShaderResourceView> source_;
     ComPtr<ID3D11UnorderedAccessView> target_;
     bool failed_ = false;
+    mutable bool mapError_ = false;
 };
 
 } // namespace flux::roi

@@ -21,4 +21,12 @@ struct Backend {
 };
 using OpenBackend = bool (*)(ID3D11Device*, const wchar_t*, Backend*) noexcept;
 
+// v2 reports initialization directly to the host's timeline. The callbacks
+// are only used during open. Backend and the v1 probe ABI stay unchanged.
+struct InitTrace {
+    void (*mapped)(ID3D11Device*, int ordinal) noexcept;
+    void (*failure)(const char* stage, long hr, ID3D11Device*) noexcept;
+};
+using OpenBackendV2 = bool (*)(ID3D11Device*, const wchar_t*, Backend*, const InitTrace*) noexcept;
+
 } // namespace flux::roi
