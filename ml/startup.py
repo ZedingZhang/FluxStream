@@ -1,4 +1,4 @@
-"""Check W13 startup evidence offline. Only the first attempt in each planned slot counts."""
+"""Check startup evidence offline. Only the first attempt in each planned slot counts."""
 import argparse
 import csv
 import json
@@ -6,7 +6,7 @@ from math import isfinite
 from pathlib import Path
 import re
 
-from .live import percentile
+from .live import drained, percentile
 
 GROUPS = ((30, False), (30, True), (60, False), (60, True))
 SLOTS = [f"{i:02}" for i in range(1, 41)] + ["init_failure", "early_exit"]
@@ -20,7 +20,7 @@ AI = ("ai_load_start", "cuda_mapping", "ai_loaded", "roi_nonempty")
 LUID = r"(?:0x[0-9a-fA-F]{16}|na)"
 CODE = r"[a-z][a-z0-9_]{0,63}"
 HR = r"0x[0-9a-fA-F]{8}"
-DETAIL = dict(device_created=LUID, nvenc_device=LUID, cuda_mapping=rf"(?:[0-9]+\|{LUID}|na)",
+DETAIL = dict(device_created=LUID, nvenc_device=LUID, canvas_device=LUID, cuda_mapping=rf"(?:[0-9]+\|{LUID}|na)",
               ai_failed=CODE, nvenc_failed=r"[A-Za-z ]{1,48}\|[0-9]+", exit=CODE)
 
 
@@ -42,7 +42,9 @@ def number(value):
 
 def timeline(path, role, start, launch, end, errors):
     # Callback order can differ from timestamp order. Check the causal chains below.
-    allowed = HOST + AI + ("ai_failed", "nvenc_failed") if role == "host" else VIEWER + ("ice_connected",)
+    allowed = (HOST + AI + ("ai_failed", "ai_plugin_loaded", "nvenc_failed", "canvas_device", "canvas_recovered")
+               if role == "host" else VIEWER + ("ice_connected", "viewer_recovered", "viewer_init_failed"))
+    allowed += ("peer_create", "peer_created", "panel_recovered")
     times, details = {}, {}
     if path.is_file():
         try:
@@ -85,7 +87,7 @@ def matches_presentation(folder, start, times):
         return False
 
 
-def endpoint(folder, role, attempt, start, end, row):
+def endpoint(folder, role, attempt, start, end, row, version):
     errors = row["errors"]
     proc = attempt.get(role)
     if not isinstance(proc, dict):
@@ -106,6 +108,8 @@ def endpoint(folder, role, attempt, start, end, row):
                   ready=(folder/f"{role}.ready").exists(), report=bool(report),
                   state=state if state in ("failed", "live", "disconnected") else None,
                   reason=reason or details.get("exit"), events_ms=times, details=details)
+    if version >= 2 or "exit_kind" in report:
+        result["drained"] = drained(report, version) if report else None
     if result["cleanup_error"]:
         errors.append(f"{role} cleanup failed")
     injected = row["mode"] != "normal"
@@ -115,6 +119,24 @@ def endpoint(folder, role, attempt, start, end, row):
             or state != ("failed" if injected else "disconnected")
             or not reason or reason != details.get("exit")):
         errors.append(f"{role} missing or inconsistent exit evidence")
+    if version >= 2 or "exit_kind" in report:
+        if not result["drained"]:
+            errors.append(f"{role} incomplete cleanup")
+        if injected:
+            expected = "unexpected_disconnect" if reason in PEER_EXIT else "error"
+            if reason == "peer_close" or report.get("exit_kind") != expected:
+                errors.append(f"{role} incorrect failure classification")
+        else:
+            expected = "local_close" if role == "viewer" else "peer_close"
+            if report.get("exit_kind") != expected or reason != expected:
+                errors.append(f"{role} unacknowledged shutdown")
+            after = "nvenc_device" if role == "host" else "pipe_connected"
+            if not ordered(times, (after, "peer_create", "peer_created", "ice_connected")):
+                errors.append(f"{role} missing or unordered peer creation")
+            if role == "host" and row["ai"] and "ai_loaded" in times and not ordered(times, (
+                    "ice_connected", "canvas_device", "first_capture", "first_encode", "ai_load_start",
+                    "ai_plugin_loaded", "cuda_mapping")):
+                errors.append("model initialization overlapped first-frame setup or lacks evidence")
     if injected:
         if (result["ready"] or "verified" in times or "present_return" in times
                 or not ordered(times, ("process_enter", "exit"))):
@@ -140,7 +162,7 @@ def endpoint(folder, role, attempt, start, end, row):
 
 def valid_ai(times, requested):
     if not requested:
-        return not any(k in times for k in AI + ("ai_failed",))
+        return not any(k in times for k in AI + ("ai_failed", "ai_plugin_loaded"))
     if not ordered(times, ("device_created", "ai_load_start")):
         return False
     if "ai_loaded" not in times and "ai_failed" not in times:
@@ -148,6 +170,11 @@ def valid_ai(times, requested):
     # Loading can complete after QP support failed, or inference can fail later.
     for key in ("ai_failed", "cuda_mapping"):
         if key in times and times[key] < times["ai_load_start"]:
+            return False
+    if "ai_plugin_loaded" in times:
+        if not ordered(times, ("ai_load_start", "ai_plugin_loaded")):
+            return False
+        if "cuda_mapping" in times and times["cuda_mapping"] < times["ai_plugin_loaded"]:
             return False
     if "ai_loaded" in times and not ordered(times, AI[:3]):
         return False
@@ -171,6 +198,8 @@ def check_events(row):
         if tx.get("first_encode", 0) > rx.get("first_decode", 0):
             row["errors"].append("decode precedes encode")
         devices = [details.get("device_created"), details.get("nvenc_device"), viewer["details"].get("device_created")]
+        if "canvas_device" in details:
+            devices.append(details["canvas_device"])
         if "cuda_mapping" in details:
             devices.append(details["cuda_mapping"].split("|")[-1])
         if "na" in devices or len(set(devices)) != 1:
@@ -179,13 +208,17 @@ def check_events(row):
             row["errors"].append("inconsistent AI timeline")
 
 
-def measure_attempt(folder, index, previous):
-    attempt = read(folder/"attempt.json")
+def schedule(index):
     cycle, slot = divmod(index-1, 4)
-    mode = "normal" if index <= 40 else folder.name
+    mode = "normal" if index <= 40 else SLOTS[index-1]
     fps, ai = GROUPS[(slot+cycle) % 4] if mode == "normal" else GROUPS[0]
-    first = "host" if index % 2 else "viewer"
-    row = dict(index=index, mode=mode, fps=fps, ai=ai, first=first)
+    return dict(index=index, mode=mode, fps=fps, ai=ai, first="host" if index % 2 else "viewer")
+
+
+def measure_attempt(folder, index, previous, *, version=1):
+    attempt = read(folder/"attempt.json")
+    row = schedule(index)
+    mode, first = row["mode"], row["first"]
     errors = []
     if any(type(attempt.get(k)) is not type(v) or attempt[k] != v for k, v in row.items()):
         errors.append("missing attempt or incorrect schedule")
@@ -200,7 +233,7 @@ def measure_attempt(folder, index, previous):
         boot = None
     row.update(outcome=outcome if outcome in OUTCOMES else None, boot_sample=boot, errors=errors)
     for role in ("host", "viewer"):
-        row[role] = endpoint(folder, role, attempt, start, end, row)
+        row[role] = endpoint(folder, role, attempt, start, end, row, version)
     a, b = row[first]["launch_ms"], row["viewer" if first == "host" else "host"]["launch_ms"]
     if (outcome == "ok" or mode != "normal") and (a != 0 or b is None or b < 0):
         errors.append("wrong launch order")
@@ -228,13 +261,15 @@ def group(attempts, fps, ai):
     ok = [r for r in valid if r["outcome"] == "ok"]
     values = [r["present_ms"] for r in ok]
     p95 = percentile(values)
+    loaded = [r["ai_loaded_ms"] for r in ok if r["ai_loaded_ms"] is not None]
+    roi = [r["roi_nonempty_ms"] for r in ok if r["roi_nonempty_ms"] is not None]
     return dict(fps=fps, ai=ai, trials=len(rows), successes=len(ok), failures=len(valid)-len(ok),
                 invalid=len(rows)-len(valid), p50_ms=percentile(values, 50), p95_ms=p95,
                 max_ms=max(values, default=None),
                 slowest_index=max(ok, key=lambda r: r["present_ms"])["index"] if ok else None,
-                ai_loaded=sum(r["ai_loaded_ms"] is not None for r in ok),
+                ai_loaded=len(loaded), load_p50_ms=percentile(loaded, 50), load_p95_ms=percentile(loaded),
                 ai_failed=sum("ai_failed" in r["host"]["events_ms"] for r in ok),
-                roi_nonempty=sum(r["roi_nonempty_ms"] is not None for r in ok),
+                roi_nonempty=len(roi), roi_p50_ms=percentile(roi, 50), roi_p95_ms=percentile(roi),
                 target_met=len(ok) == 10 and p95 <= 5000 if len(valid) == 10 else None)
 
 
@@ -252,7 +287,7 @@ def measure(root):
         if not (root/name).is_dir():
             missing.append(name)
             continue
-        row, previous = measure_attempt(root/name, index, previous)
+        row, previous = measure_attempt(root/name, index, previous, version=manifest.get("session_report", 1))
         if index == 1 and "first_sample" in manifest and row["boot_sample"] != manifest["first_sample"]:
             row["errors"].append("boot label differs from manifest")
         attempts.append(row)
@@ -285,6 +320,15 @@ def markdown(result):
         lines.append(f"| {g['fps']} | {'开' if g['ai'] else '关'} | {g['successes']} / {g['trials']} | "
                      f"{g['failures']} | {g['invalid']} | {ms(g['p50_ms'])} | {ms(g['p95_ms'])} | "
                      f"{ms(g['max_ms'])} | {ai} | {target} |")
+    lines += ["", "## AI 可用时间", "",
+              "与首帧使用相同的启动器起点。只统计记录到对应事件的成功会话，缺失事件不补零。", "",
+              "| 帧率 | 载入 / 成功会话 | 载入 p50 / p95 (ms) | 非空选区 / 成功会话 | 非空选区 p50 / p95 (ms) |",
+              "|---:|---:|---:|---:|---:|"]
+    for g in result["groups"]:
+        if g["ai"]:
+            lines.append(f"| {g['fps']} | {g['ai_loaded']} / {g['successes']} | "
+                         f"{ms(g['load_p50_ms'])} / {ms(g['load_p95_ms'])} | "
+                         f"{g['roi_nonempty']} / {g['successes']} | {ms(g['roi_p50_ms'])} / {ms(g['roi_p95_ms'])} |")
     if result["missing"]:
         lines += ["", "缺少记录 " + "、".join(result["missing"])]
     if result["errors"]:

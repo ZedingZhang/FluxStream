@@ -29,6 +29,7 @@ public:
     bool submit(const FrApi& api, FrPeer* peer, ID3D11Texture2D* nv12, unsigned frame, CaptureTime stamp);
     unsigned dropped() const { return dropped_; }
     unsigned in_use() const;
+    void drain() { if (encoder_) encoder_->finish(); }
     ReadTotals readbacks() const
     {
         std::lock_guard lock(readLock_);

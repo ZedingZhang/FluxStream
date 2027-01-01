@@ -1,5 +1,6 @@
 #include "rtc_session.h"
 #include "roi/motion.h"
+#include "roi/stream.h"
 #include "session/wakeup.h"
 #include "video/readback.h"
 
@@ -14,7 +15,7 @@ namespace {
 // run_rtc accepts a function pointer. This test process runs one session.
 std::filesystem::path directory;
 
-void replay(const Device& gpu, unsigned fps, std::stop_token stop, const Monitor& monitor,
+void replay(const Device& gpu, unsigned fps, std::stop_token stop, roi::Stream& ai,
             const CanvasSnapshot&, const RtcCaptureCallback& onFrame)
 {
     constexpr unsigned lead = 180, frames = 4500, last = lead + frames;
@@ -75,7 +76,7 @@ void replay(const Device& gpu, unsigned fps, std::stop_token stop, const Monitor
             throw std::runtime_error("Quality replay timed out");
         gpu.context->UpdateSubresource(image.Get(), 0, nullptr, bgra.data(), roi::width * 4, 0);
         const auto received = now_us();
-        const bool sample = monitor();
+        const bool sample = ai.sampling();
         if (sample)
             motion.sample(gpu.device.Get(), image.Get());
         const auto id = readback.marker(image.Get()).value;

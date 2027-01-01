@@ -1,5 +1,6 @@
 # Dot-sourced by lab.ps1. All keyboard messages target this run's Host.
 function Test-AiTimeline([string]$Dir, [string]$Mode, $Tx, $Rx) {
+    $reason = if ($Mode -eq 'corrupt') { 'load' } else { $Mode }
     $rows = @(Import-Csv "$Dir/ai.csv")
     $encoded = @(Import-Csv "$Dir/encoded.csv")
     $shown = @(Import-Csv "$Dir/viewer.csv")
@@ -7,13 +8,11 @@ function Test-AiTimeline([string]$Dir, [string]$Mode, $Tx, $Rx) {
     if ($rows.Count -lt 15 -or $rows.Count -ne $encoded.Count -or $shown.Count -lt 10 -or
         $Tx.selected_pair.local_port -ne $Rx.selected_pair.remote_port -or
         $Tx.selected_pair.remote_port -ne $Rx.selected_pair.local_port -or
-        $Rx.reason -ne 'local_close' -or $Tx.reason -notin 'peer_close','signaling_closed','peer_disconnected') {
+        $Rx.reason -ne 'local_close' -or $Tx.reason -ne 'peer_close') {
         throw "Missing two-process GPU evidence for $Mode"
     }
-    if ($Mode -eq 'overload') {
-        $maps = [IO.File]::ReadAllBytes("$Dir/ai.qp")
-        if ($maps.Length -ne (8160 * $rows.Count)) { throw 'Wrong H.264 QP map count' }
-    }
+    $maps = [IO.File]::ReadAllBytes("$Dir/ai.qp")
+    if (!$caps.qp_map -or $maps.Length -ne (8160 * $rows.Count)) { throw 'Wrong H.264 QP map count' }
     $pending = $ready = $readyMap = $null
     $lastStart = $accepted = $stalls = $late = $age = $lastFrame = 0
     $index = @{}
@@ -100,7 +99,7 @@ function Test-AiTimeline([string]$Dir, [string]$Mode, $Tx, $Rx) {
         $previous = $n
         $seen[$n] = $true
         if ($index[$n].phase -eq 'delay') { ++$delayed }
-        if ($index[$n].reason -eq $Mode) { ++$during }
+        if ($index[$n].reason -eq $reason) { ++$during }
     }
     if ($Mode -eq 'overload') {
         $keys = @(Import-Csv "$Dir/host-commands.csv")
@@ -114,9 +113,21 @@ function Test-AiTimeline([string]$Dir, [string]$Mode, $Tx, $Rx) {
         foreach ($reason in 'applied','expired','gpu_busy','size','reset','motion','disabled') {
             if (!$reasons[$reason]) { throw "Untested fallback or state $reason" }
         }
-    } elseif ($during -lt 8 -or $lastStart -or $accepted -or
-              ($rows | Where-Object { $_.reason -notin $Mode,'loading' })) {
-        throw "Expected uninterrupted ordinary video after $Mode"
+    } else {
+        $trace = @(Import-Csv "$Dir/host-startup.csv")
+        $loaded = @($trace | Where-Object event -eq ai_plugin_loaded).Count
+        $mapped = @($trace | Where-Object event -eq cuda_mapping).Count
+        $failed = $trace | Where-Object event -eq ai_failed
+        $start = $trace | Where-Object event -eq ai_load_start
+        $first = $trace | Where-Object event -eq first_encode
+        $expectsPlugin = [int]($Mode -eq 'corrupt')
+        if ($Tx.ai_failure -ne $reason -or $during -lt 8 -or $lastStart -or $accepted -or
+            $loaded -ne $expectsPlugin -or $mapped -ne $expectsPlugin -or $failed.detail -ne $reason -or
+            [long]$first.time_us -gt [long]$start.time_us -or [long]$start.time_us -gt [long]$failed.time_us -or
+            ($rows | Where-Object { $_.reason -notin $reason,'loading' }) -or
+            [Convert]::ToHexString($maps) -match '[^0]') {
+            throw "Expected uninterrupted ordinary video after $Mode"
+        }
     }
     $times = @($times | Sort-Object)
     [ordered]@{
@@ -134,13 +145,15 @@ function Invoke-AiTrial([string]$Mode) {
     $dir = (New-Item -Type Directory -Path "$runDir/$Mode").FullName
     $model = if ($Mode -eq 'overload') { $plan } else { "$dir/absent.plan" }
     if ($Mode -eq 'load') { 'truncated engine' | Set-Content -LiteralPath $model }
+    # Generated locally, large enough to exercise failure inside the plugin.
+    if ($Mode -eq 'corrupt') { [IO.File]::WriteAllBytes($model, [byte[]]::new(4096)) }
     $opts = @('--rtc-gpu', [guid]::NewGuid().ToString('N'), '30', $dir)
     $sender = $receiver = $null
     try {
         $sender = New-VideoProcess $hostExe ($opts + @('--ai', $model, '--ai-test'))
         $receiver = New-VideoProcess $viewerExe $opts
         $timer = [Diagnostics.Stopwatch]::StartNew()
-        $condition = if ($Mode -eq 'overload') { ',normal,applied,' } else { ",$Mode," }
+        $condition = switch ($Mode) { overload { ',normal,applied,' } corrupt { ',load,' } default { ",$Mode," } }
         while (!(Test-Path "$dir/host.ready") -or !(Test-Path "$dir/viewer.ready") -or
                !(Select-String -LiteralPath "$dir/ai.csv" -SimpleMatch $condition -Quiet)) {
             Assert-VideoRunning $sender $receiver
@@ -162,18 +175,14 @@ function Invoke-AiTrial([string]$Mode) {
         $rx = Read-RtcReport $dir viewer disconnected -GpuFps 30
         Test-AiTimeline $dir $Mode $tx $rx
     } finally {
-        foreach ($child in $receiver, $sender) {
-            if ($child -and $child.process) {
-                if (!$child.process.HasExited) { $child.process.Kill(); $null = $child.process.WaitForExit(5000) }
-                if ($child.errors.Result) { Write-Warning $child.errors.Result }
-                $child.process.Dispose()
-            }
-        }
+        Complete-GpuTrial $dir $sender $receiver
     }
 }
 
 function Invoke-AiOverload {
-    $results = @(foreach ($mode in 'overload','missing','load') { Invoke-AiTrial $mode })
+    $results = @(foreach ($mode in 'missing','load','corrupt','overload') {
+        Invoke-GuardedGpuTrial "$runDir/$mode" { Invoke-AiTrial $mode }
+    })
     $results | ConvertTo-Json -Depth 6 | Set-Content "$runDir/ai-summary.json" -Encoding utf8
     Write-Host "AI overload passed. See $runDir/ai-summary.json"
 }

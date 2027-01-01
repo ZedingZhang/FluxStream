@@ -344,7 +344,7 @@ function Test-GpuTrial([string]$Dir, [string]$Mode, [int]$Fps, [int[]]$Budgets =
         $rx = Read-RtcReport $Dir viewer disconnected -GpuFps $Fps
         if ($tx.selected_pair.local_port -ne $rx.selected_pair.remote_port -or
             $tx.selected_pair.remote_port -ne $rx.selected_pair.local_port -or
-            $tx.reason -notin 'peer_close','signaling_closed','peer_disconnected' -or $rx.reason -ne 'local_close' -or
+            $tx.reason -ne 'peer_close' -or $rx.reason -ne 'local_close' -or
             $tx.format -ne 'NV12' -or !$tx.set_rates_calls -or $tx.marker_bytes -ne $tx.markers * 288 * 8 * 4) {
             throw "Incomplete RTC GPU evidence in $Dir"
         }

@@ -8,6 +8,8 @@
 
 namespace flux {
 
+bool display_device_lost(HRESULT hr, ID3D11Device* gpu) noexcept;
+
 class SwapChain {
 public:
     SwapChain(const Device& gpu, HWND window, bool lowLatency = false);
@@ -26,6 +28,7 @@ class Preview {
 public:
     Preview(const Device& gpu, HWND window, bool lowLatency = false);
     HANDLE ready() const { return output_.ready(); }
+    void reset_context(const Device& gpu);
     ID2D1DeviceContext* prepare_target();
     void draw(ID3D11Texture2D* frame);
     IDXGISurface* surface() const { return output_.surface(); }
@@ -37,6 +40,7 @@ private:
     Microsoft::WRL::ComPtr<ID2D1DeviceContext> context_;
     UINT width_ = 0;
     UINT height_ = 0;
+    bool targetBound_ = false;
 };
 
 } // namespace flux

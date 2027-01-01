@@ -7,6 +7,13 @@ namespace flux {
 using Microsoft::WRL::ComPtr;
 using winrt::check_hresult;
 
+bool display_device_lost(HRESULT hr, ID3D11Device* gpu) noexcept
+{
+    return hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET ||
+           hr == DXGI_ERROR_DEVICE_HUNG || hr == DXGI_ERROR_DRIVER_INTERNAL_ERROR ||
+           (gpu && gpu->GetDeviceRemovedReason() != S_OK);
+}
+
 SwapChain::SwapChain(const Device& gpu, HWND window, bool lowLatency)
 {
     ComPtr<IDXGIDevice> dxgi;
@@ -52,6 +59,15 @@ void SwapChain::present()
 
 Preview::Preview(const Device& gpu, HWND window, bool lowLatency) : window_(window), output_(gpu, window, lowLatency)
 {
+    reset_context(gpu);
+}
+
+void Preview::reset_context(const Device& gpu)
+{
+    if (context_)
+        context_->SetTarget(nullptr);
+    context_.Reset();
+    targetBound_ = false;
     ComPtr<IDXGIDevice> dxgi;
     ComPtr<ID2D1Device> device;
     check_hresult(gpu.device.As(&dxgi));
@@ -69,14 +85,20 @@ ID2D1DeviceContext* Preview::prepare_target()
     const auto format = D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE);
     if (w != width_ || h != height_) {
         context_->SetTarget(nullptr);
+        targetBound_ = false;
         output_.resize(w, h);
+        width_ = w;
+        height_ = h;
+    }
+    // A new D2D context can bind the existing DXGI buffer. Do not resize
+    // the swap chain merely because a target was lost during this turn.
+    if (!targetBound_) {
         const auto props = D2D1::BitmapProperties1(
             D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, format);
         ComPtr<ID2D1Bitmap1> target;
         check_hresult(context_->CreateBitmapFromDxgiSurface(output_.surface(), &props, &target));
         context_->SetTarget(target.Get());
-        width_ = w;
-        height_ = h;
+        targetBound_ = true;
     }
 
     return context_.Get();

@@ -7,6 +7,8 @@ struct ID3D11Texture2D;
 
 namespace flux::roi {
 
+constexpr bool valid_plan_size(std::uintmax_t bytes) { return bytes >= 1024 && bytes <= 64 * 1024 * 1024; }
+
 // Versioned optional DLL. A stream owns exactly one worker and one in-flight
 // ticket. poll returns 1 after D2H, 0 if still running, -1 on runtime failure.
 struct Timing {

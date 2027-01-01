@@ -4,6 +4,8 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/../tools/local-video.ps1"
 . "$PSScriptRoot/../tools/rtc-smoke.ps1"
 . "$PSScriptRoot/../tools/rtc-gpu.ps1"
+. "$PSScriptRoot/../tools/startup-matrix.ps1"
+. "$PSScriptRoot/../tools/soak.ps1"
 
 function Assert-Rejected([scriptblock]$Action, [string]$Pattern) {
     try { $null = & $Action }
@@ -88,6 +90,42 @@ try {
     if ($null -ne (Measure-GpuBuffer $dir @{ start_us = 1000000; end_us = 3000000 })) {
         throw 'An interval with no emitted frames has no measured delay'
     }
+    $events = "$dir/host-startup.csv"
+    'event,time_us,detail','test_device_removed,1,','exit,2,device_lost' | Set-Content -LiteralPath $events
+    if (Test-StartupDeviceError $dir) { throw 'Simulation mistaken for a driver fault' }
+    'failure,3,canvas|0x8899000C|0x887A0006' | Add-Content -LiteralPath $events
+    if (!(Test-StartupDeviceError $dir)) { throw 'Simulation masked a real driver fault' }
+    'event,time_us,detail','exit,2,device_lost' | Set-Content -LiteralPath $events
+    if (!(Test-StartupDeviceError $dir)) { throw 'Missed device failure without HRESULT' }
+
+    # A pending peer must be allowed to flush even after a failed early exit.
+    $root = $dir
+    $sender = $receiver = $null
+    try {
+        $exe = (Get-Process -Id $PID).Path
+        $sender = New-VideoProcess $exe @('-NoProfile','-Command','[Console]::Error.WriteLine("host stopped"); exit 1')
+        $receiver = New-VideoProcess $exe @('-NoProfile','-Command',
+            'Start-Sleep -Milliseconds 300; [Console]::Error.WriteLine("peer finished"); exit 2')
+        if (!$sender.process.WaitForExit(5000)) { throw 'Test process startup failed' }
+    } finally {
+        Complete-GpuTrial $dir $sender $receiver
+    }
+    $children = Get-Content "$dir/children.json" -Raw | ConvertFrom-Json
+    if ($children.host.exit_code -ne 1 -or $children.viewer.exit_code -ne 2 -or
+        $children.host.killed -or $children.viewer.killed -or
+        (Get-Content "$dir/host-stderr.txt" -Raw).Trim() -ne 'host stopped' -or
+        (Get-Content "$dir/viewer-stderr.txt" -Raw).Trim() -ne 'peer finished') { throw 'Lost peer diagnostics' }
+
+    $sampler = [FluxGpuSampler]::new()
+    $inputBytes = [Text.Encoding]::UTF8.GetBytes("old`nnew`n")
+    $reader = [IO.StreamReader]::new([IO.MemoryStream]::new($inputBytes))
+    try {
+        $start = Get-GpuTimeUs
+        $null = $sampler.ReadAsync($reader).GetAwaiter().GetResult()
+        if ($sampler.Latest.Row -ne 'new' -or $sampler.Latest.TimeUs -lt $start -or
+            $sampler.Latest.TimeUs -gt (Get-GpuTimeUs)) { throw 'Sampler did not timestamp its latest row' }
+    } finally { $reader.Dispose() }
+
     $report = @{
         role = 'viewer'; state = 'disconnected'; transport = 'webrtc'; codec = 'H264'; dtls_srtp = $true
         width = 1920; height = 1080; target_fps = 60; frames = 5; pixel_frame = 6; rtp_frames = 5; rtp_bytes = 3000
@@ -95,6 +133,10 @@ try {
         connected_ms = 100; first_frame_ms = 115; verified_ms = 120; implementation = 'D3D11VA'
         profile_level_id = '64002a'; packetization_mode = 1; codec_frames = 5; idrs = 1
         cpu_frame_readbacks = 0; to_i420 = 0; scaled = 0; leased = 0
+        reason = 'peer_close'; exit_kind = 'peer_close'; drained = $true
+        ai_pending_at_close = $false; ai_selected_at_close = $false
+        ai_pending = $false; ai_selected = $false; input_authorized = $false
+        input_keys = 0; input_dragging = $false; input_pending = 0
         selected_pair = @{
             state = 'succeeded'; protocol = 'udp'; local_type = 'host'; remote_type = 'host'
             local_ip = '127.0.0.1'; remote_ip = '127.0.0.1'; local_port = 24500; remote_port = 24501
@@ -105,13 +147,33 @@ try {
         Read-RtcReport $dir viewer disconnected -GpuFps 60
     }
     $null = & $check
+    $report.reason = 'signaling_closed'
+    Assert-Rejected $check 'Unexpected viewer disconnect*'
+    $report.reason = 'peer_close'
+    foreach ($field in 'ai_pending','ai_selected','input_dragging','input_authorized','input_pending','input_keys','leased','drained') {
+        $original = $report[$field]
+        $report[$field] = !$original
+        Assert-Rejected $check 'Incomplete GPU or input cleanup*'
+        $report[$field] = $original
+    }
+    foreach ($field in 'ai_pending_at_close','ai_selected_at_close','input_keys','leased','drained') {
+        $original = $report[$field]
+        $report.Remove($field)
+        Assert-Rejected $check 'Incomplete GPU or input cleanup*'
+        foreach ($bad in 'false', 0.0, $null) {
+            $report[$field] = $bad
+            Assert-Rejected $check 'Incomplete GPU or input cleanup*'
+        }
+        $report[$field] = $original
+    }
     $report.implementation = 'FFmpeg software'
     Assert-Rejected $check 'Unexpected H.264*'
     $report.implementation = 'D3D11VA'
     $report.cpu_frame_readbacks = 1
     Assert-Rejected $check 'Unexpected H.264*'
 } finally {
-    foreach ($file in 'stats.csv','buffer.csv','viewer.json') {
+    foreach ($file in 'stats.csv','buffer.csv','viewer.json','host-startup.csv','children.json',
+                      'host-stderr.txt','viewer-stderr.txt') {
         if (Test-Path -LiteralPath "$dir/$file") { Remove-Item -LiteralPath "$dir/$file" }
     }
     [IO.Directory]::Delete($dir)

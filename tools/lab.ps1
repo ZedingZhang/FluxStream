@@ -1,7 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [ValidateSet('doctor', 'capture', 'encoder-probe', 'qp-check', 'local-video', 'rtc-smoke', 'rate-step', 'rtc-gpu', 'rtc-interaction', 'ai-overload', 'quality-baseline', 'quality-final', 'soak', 'startup-matrix')] [string]$Case = 'doctor',
+    [ValidateSet('doctor', 'capture', 'encoder-probe', 'qp-check', 'local-video', 'rtc-smoke', 'rate-step', 'rtc-gpu', 'rtc-interaction', 'recovery', 'ai-overload', 'quality-baseline', 'quality-final', 'soak', 'startup-matrix')] [string]$Case = 'doctor',
     [ValidateRange(15, 600)] [int]$Seconds = 180,
     [ValidateRange(10, 120)] [int]$ResizeCount = 10,
     [uint32]$Seed = 1337,
@@ -180,7 +180,7 @@ if ($Case -eq 'rtc-gpu') {
     }
     if (!$PSBoundParameters.ContainsKey('Seconds')) { $Seconds = 30 }
 }
-if ($Case -in 'rtc-smoke','rate-step','rtc-interaction','ai-overload','quality-baseline','quality-final','soak','startup-matrix' -and ($PSBoundParameters.ContainsKey('ResizeCount') -or
+if ($Case -in 'rtc-smoke','rate-step','rtc-interaction','recovery','ai-overload','quality-baseline','quality-final','soak','startup-matrix' -and ($PSBoundParameters.ContainsKey('ResizeCount') -or
     $PSBoundParameters.ContainsKey('Seconds') -or $PSBoundParameters.ContainsKey('Seed'))) {
     throw "$Case uses a fixed sequence. Omit -Seconds, -ResizeCount and -Seed."
 }
@@ -263,12 +263,13 @@ $manifest = [ordered]@{
     gpu = $gpu; fonts = @(Get-LabFonts); tools = $tools
     dependencies = $dependencies
 }
-if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction','ai-overload','quality-final','soak','startup-matrix') {
+if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction','recovery','ai-overload','quality-final','soak','startup-matrix') {
     $bridge = Join-Path $build 'flux_rtc.dll'
     if ($cache['FLUXSTREAM_RTC'] -ne 'ON' -or !(Test-Path -LiteralPath $bridge) -or !$manifest.viewer_sha256) {
         throw 'Rebuild Host and Viewer with FLUXSTREAM_RTC enabled.'
     }
-    $manifest.trials = switch ($Case) { 'rate-step' { 1 } 'rtc-smoke' { 10 } 'rtc-gpu' { 4 } 'rtc-interaction' { 2 } 'ai-overload' { 3 } 'quality-final' { 3 } 'soak' { 2 } 'startup-matrix' { 40 } }
+    $manifest.trials = switch ($Case) { 'rate-step' { 1 } 'rtc-smoke' { 10 } 'rtc-gpu' { 4 } 'rtc-interaction' { 2 } 'recovery' { 13 } 'ai-overload' { 4 } 'quality-final' { 3 } 'soak' { 2 } 'startup-matrix' { 40 } }
+    $manifest.session_report = 3
     $manifest.bridge_sha256 = (Get-FileHash -LiteralPath $bridge).Hash
     $manifest.compile_flags = @($cache['CMAKE_CXX_FLAGS'], $cache['CMAKE_CXX_FLAGS_RELEASE'])
     $manifest.bridge_build_sha256 = (Get-FileHash -LiteralPath "$root/rtc_bridge/BUILD.gn").Hash
@@ -276,7 +277,7 @@ if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction','ai-overload',
     $tools.clang = @{ version = $dependencies.webrtc_sdk.clang_version }
     foreach ($tool in $tools.Values) { if ($tool) { $tool.Remove('path') } }
 }
-if ($Case -in 'ai-overload','quality-final','soak','startup-matrix') {
+if ($Case -in 'recovery','ai-overload','quality-final','soak','startup-matrix') {
     $plan = "$root/out/models/text-roi-v1/text-roi.plan"
     $plugin = "$build/ai/flux_ai.dll"
     if ($cache['FLUXSTREAM_TENSORRT'] -ne 'ON' -or !(Test-Path $plan) -or !(Test-Path $plugin)) {
@@ -289,16 +290,17 @@ if ($Case -eq 'quality-baseline') {
     $manifest.trials = 3
     foreach ($tool in $tools.Values) { if ($tool) { $tool.Remove('path') } }
 }
-if ($Case -in 'quality-final','soak','startup-matrix') {
+if ($Case -in 'recovery','quality-final','soak','startup-matrix') {
     $model = Get-Content -Raw "$root/out/models/text-roi-v1/metrics.json" | ConvertFrom-Json
     if (!$model.passed -or $manifest.plan_sha256 -ne $model.sha256.'text-roi.plan') { throw 'Unexpected TensorRT plan' }
 }
-if ($Case -eq 'startup-matrix') {
+if ($Case -in 'recovery','ai-overload','rtc-interaction','soak','startup-matrix') {
     . "$PSScriptRoot/startup-matrix.ps1"
-    Set-StartupManifest
+    if ($Case -eq 'startup-matrix') { Set-StartupManifest }
 }
 if ($Case -in 'quality-final','soak') {
     $manifest.warmup_seconds = 30
+    if ($Case -eq 'soak') { $manifest.gpu_sample_clock = 'receipt_qpc' }
     $manifest.live = if ($Case -eq 'soak') {
         @{ fps = 60; budget_mbps = 8; ai = 'apply'; reconnect_seconds = 8 }
     } else {
@@ -318,10 +320,10 @@ if ($Resume) {
     $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$runDir/manifest.json" -Encoding utf8
 }
 Write-Host "GPU: $($gpu | ConvertTo-Json -Compress)"
-if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction','ai-overload','quality-final','soak','startup-matrix') {
+if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction','recovery','ai-overload','quality-final','soak','startup-matrix') {
     . "$PSScriptRoot/local-video.ps1"
     . "$PSScriptRoot/rtc-smoke.ps1"
-    if ($Case -in 'rtc-gpu','rtc-interaction','ai-overload','quality-final','soak','startup-matrix') {
+    if ($Case -in 'rtc-gpu','rtc-interaction','recovery','ai-overload','quality-final','soak','startup-matrix') {
         if (!$gpu.wgc_supported -or !$gpu.d3d11va_h264_nv12) { throw 'WGC or D3D11 H.264 NV12 unavailable' }
     }
     if ($Case -eq 'startup-matrix') {
@@ -339,6 +341,11 @@ if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction','ai-overload',
         . "$PSScriptRoot/quality-final.ps1"
         Push-Location $root
         try { Invoke-FinalBenchmark } finally { Pop-Location }
+    } elseif ($Case -eq 'recovery') {
+        . "$PSScriptRoot/rtc-interaction.ps1"
+        . "$PSScriptRoot/reconnect.ps1"
+        . "$PSScriptRoot/recovery.ps1"
+        Invoke-Recovery
     } elseif ($Case -eq 'ai-overload') {
         . "$PSScriptRoot/rate-step.ps1"
         . "$PSScriptRoot/ai-overload.ps1"

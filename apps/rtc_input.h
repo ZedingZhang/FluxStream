@@ -3,6 +3,7 @@
 #include "flux_rtc.h"
 #include "rtc_panel.h"
 
+#include <cstddef>
 #include <deque>
 #include <fstream>
 #include <mutex>
@@ -20,6 +21,12 @@ public:
     CanvasInput snapshot();
     void close();
 
+    // UI-thread diagnostics include queued events and sent inputs awaiting video.
+    bool authorized() const { return host_ ? canvas_.view().epoch != 0 : viewer_.authorized(); }
+    unsigned keys() const { return canvas_.keys(); }
+    bool dragging() const { return host_ ? canvas_.view().dragging : viewer_.dragging(); }
+    std::size_t pending() const { return pending_.size() + viewer_.pending(); }
+
 private:
     void record(const char* event, Micros time, unsigned seq = 0, Point point = {}, unsigned frame = 0);
     bool receive(const Input& event);
@@ -27,7 +34,7 @@ private:
     const bool host_;
     ViewerInput& viewer_;
     std::ofstream log_;
-    bool picture_ = false;
+    bool open_ = false, picture_ = false;
     unsigned epoch_ = 0, response_ = 0, latency_ = 0;
     std::deque<Input> pending_;
     std::mutex mutex_;

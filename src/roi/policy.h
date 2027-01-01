@@ -15,7 +15,7 @@ constexpr unsigned budget = 1200;
 constexpr int delta = -5;
 constexpr float threshold = 0.90f;
 constexpr Micros interval = 100'000, lifetime = 150'000;
-enum class Status { absent, loading, on, off, fallback, observing };
+enum class Status { absent, loading, on, off, fallback, observing, unavailable };
 enum class Mode { apply, observe, test, half_rate };
 using Map = std::array<std::int8_t, blocks>;
 
@@ -23,6 +23,7 @@ struct View {
     unsigned layout = 0;
     std::array<std::uint8_t, 32 * 18> luma{};
     bool valid = false;
+    bool unavailable = false;
 };
 
 struct Frame {

@@ -41,12 +41,14 @@ View Motion::read(unsigned layout) const
 {
     View result{layout};
     D3D11_MAPPED_SUBRESOURCE data{};
-    if (failed_ || !staging_)
+    result.unavailable = failed_ || mapError_;
+    if (result.unavailable || !staging_)
         return result;
     const auto hr = shader_.context->Map(staging_.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &data);
     if (FAILED(hr)) {
         if (hr != DXGI_ERROR_WAS_STILL_DRAWING && !mapError_) {
-            mapError_ = true;
+            mapError_ = result.unavailable = true;
+            startup::mark("ai_failed", "motion");
             ComPtr<ID3D11Device> device;
             staging_->GetDevice(&device);
             startup::failure("motion_map", hr, device.Get());

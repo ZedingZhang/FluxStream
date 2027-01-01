@@ -2,9 +2,11 @@
 
 Windows 低延迟远程桌面原型，首版在一台电脑上用两个进程演示。Host 只采集自绘的测试画布，经 NVENC 编码和 WebRTC 回环发送。Viewer 用 D3D11VA 解码。Host 授权后，Viewer 可以操作画布，控制范围不延伸到其他应用。
 
-[**观看 90 秒演示**](docs/media/fluxstream-demo.mp4) · [**第 13 周首帧实测**](docs/week-13.md) · [**第 12 周实测与复现**](docs/week-12.md) · [**30 分钟报告**](docs/samples/soak.html) · [**文字画质报告**](docs/samples/quality-final.html)
+[**观看 90 秒演示**](docs/media/fluxstream-demo.mp4) · [**第 14 周故障处理与重连**](docs/week-14.md) · [**第 13 周首帧实测**](docs/week-13.md) · [**第 12 周实测与复现**](docs/week-12.md) · [**30 分钟报告**](docs/samples/soak.html) · [**文字画质报告**](docs/samples/quality-final.html)
 
 [![FluxStream 本机双窗口演示，点击查看视频](docs/images/demo-preview.png)](docs/media/fluxstream-demo.mp4)
+
+**第 14 周区分文字增强故障和视频设备失效。** 模型缺失、损坏或加载超时时继续发送普通视频。设备失效时结束连接并清除控制权限。使用同名会话重开后，Host 需要重新按 `F8` 才能授权。本周短测重连时曾再次发生 GPU 挂起。隔离画布设备并将模型检查和加载移到首次编码完成后，两批独立复测各 40/40 首试出帧。最终构建四组首帧 p95 均低于 5 秒，20/20 AI 会话产生非空选区。挂起根因仍未确定。[异常行为表和复测记录](docs/week-14.md)
 
 **第 13 周新增双端启动诊断。** RTX 3060 单机首批 40/40 完成呈现。最终构建的两批复测分别在第 4、5 次遇到设备挂起，均已连接但尚未采集到首帧，脚本自动停测。根因仍未确定。[分组结果与故障注入](docs/week-13.md) · [首次中断](docs/samples/startup-incident.csv) · [再次中断](docs/samples/startup-repeat.csv)。
 
@@ -91,7 +93,7 @@ pwsh -NoProfile -File out/demo/preview/Start-FluxStream.ps1
 
 Host 的 `1`、`2`、`3` 分别设置 8、2、4 Mbps 上限，`R` 请求关键帧，空格暂停或恢复。
 
-Viewer 等待 Host 最长约 10 秒。任意一端按 `Esc` 或关闭窗口后，另一端会清空画面并显示“已断开”。再次演示时退出旧窗口，重新启动两端。硬解不可用时可将两端参数改为 `--rtc-h264 demo` 测试第 5 周的软件解码。没有 NVENC 时可用 `--rtc demo` 运行第 4 周的 VP8 版本。需要显式切换模式，程序不会自动降级。
+Viewer 等待 Host 最长约 10 秒。任意一端按 `Esc` 或关闭窗口后，另一端收到正常关闭通知会清空画面并显示“已断开”。意外退出或信令超时会显示具体原因。再次演示时退出旧窗口，重新启动两端，初始状态为只读。硬解不可用时可将两端参数改为 `--rtc-h264 demo` 测试第 5 周的软件解码。没有 NVENC 时可用 `--rtc demo` 运行第 4 周的 VP8 版本。需要显式切换模式，程序不会自动降级。
 
 ### 启动 H.264 本机管道演示
 
@@ -117,6 +119,10 @@ Viewer 等待 Host 最长约 10 秒。任意一端按 `Esc` 或关闭窗口后�
 
 准备好 WebRTC 和[本机 AI 引擎](ml/README.md#导出和验证实时引擎)后，运行 `pwsh -NoProfile -File tools/lab.ps1 -Case startup-matrix`。默认覆盖 30 / 60 fps、AI 开关各 10 次和两个独立故障场景。结果见运行目录的 `report.md` 和 `startup.json`。[计时定义、开机后首跑标记与异常处理](docs/week-13.md#如何复现)。
 
+### 故障处理和重连
+
+准备好同一套环境后，运行 `pwsh -NoProfile -File tools/lab.ps1 -Case recovery`。它会在自绘画布上模拟目标失效、慢加载和设备错误，并在一次拖动中结束本次测试启动的 Viewer，再用同一管道名连接。测试只向自己的窗口投递输入消息。结果见 `recovery.json` 和各场景的双端日志。若出现真实显卡异常，先保留记录、停止本批测试，确认桌面恢复后再决定是否另开一批。
+
 ### 在实时视频中启用文字增强
 
 先按[模型说明](ml/README.md#导出和验证实时引擎)构建可选插件和本机引擎。分别在两个终端运行下面的 Host 和 Viewer 命令。
@@ -126,7 +132,7 @@ Viewer 等待 Host 最长约 10 秒。任意一端按 `Esc` 或关闭窗口后�
 .\out\build\win-release\Viewer.exe --rtc-gpu demo 30
 ```
 
-在 Host 按 `2` 将码率上限降到 2 Mbps，按 `F7` 开关文字选区。面板显示启用、等待、回退或已关。省略 `--ai` 时保持原有视频路径。只有 Host 会加载本地引擎。使用 `pwsh -File tools/lab.ps1 -Case ai-overload` 可重放故障并检查输出，逐帧热区回看方法见[实测说明](docs/week-10.md)。
+在 Host 按 `2` 将码率上限降到 2 Mbps，按 `F7` 开关文字选区。面板显示启用、等待、回退或已关。若提示“文字增强不可用 · 普通视频可用”，可以继续观看，修复模型后需重开会话。省略 `--ai` 时保持原有视频路径。只有 Host 会加载本地引擎。使用 `pwsh -File tools/lab.ps1 -Case ai-overload` 可重放故障并检查输出，逐帧热区回看方法见[实测说明](docs/week-10.md)。
 
 ### 训练与验证文字模型
 

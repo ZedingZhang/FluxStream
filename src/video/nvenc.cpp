@@ -46,13 +46,31 @@ struct Slot {
     AccessUnit unit{};
 };
 
-void wait_event(HANDLE event)
+// A removed device may never signal its bitstream or EOS event. Preserve the
+// normal completion deadline and check health only on slow completions.
+void require_device(ID3D11Device* device)
 {
-    const DWORD result = WaitForSingleObject(event, 10'000);
-    if (result == WAIT_FAILED)
-        winrt::throw_last_error();
-    if (result != WAIT_OBJECT_0)
-        throw std::runtime_error("NVENC completion event timed out");
+    if (const auto hr = device->GetDeviceRemovedReason(); FAILED(hr)) {
+        startup::failure("nvenc_device_removed", hr, device);
+        winrt::throw_hresult(hr);
+    }
+}
+
+void wait_event(HANDLE event, ID3D11Device* device)
+{
+    const auto deadline = GetTickCount64() + 10'000;
+    for (;;) {
+        const auto now = GetTickCount64();
+        const DWORD wait = now < deadline ? static_cast<DWORD>(std::min<ULONGLONG>(100, deadline - now)) : 0;
+        const auto result = WaitForSingleObject(event, wait);
+        if (result == WAIT_OBJECT_0)
+            return;
+        if (result == WAIT_FAILED)
+            winrt::throw_last_error();
+        require_device(device);
+        if (GetTickCount64() >= deadline)
+            throw std::runtime_error("NVENC completion event timed out");
+    }
 }
 } // namespace
 
@@ -103,8 +121,11 @@ void NvEncoder::State::check(NVENCSTATUS status, const char* action)
     // NVENCSTATUS is not an HRESULT. Preserve its own code and query D3D
     // separately in case the driver failure also invalidated the device.
     startup::mark("nvenc_failed", std::format("{}|{}", action, static_cast<int>(status)));
-    if (const auto hr = gpu.device->GetDeviceRemovedReason(); FAILED(hr))
+    if (const auto hr = gpu.device->GetDeviceRemovedReason(); FAILED(hr)) {
         startup::failure("nvenc_device_removed", hr, gpu.device.Get());
+        error = std::make_exception_ptr(winrt::hresult_error(hr));
+        std::rethrow_exception(error);
+    }
     const char* detail = encoder && api.nvEncGetLastErrorString ? api.nvEncGetLastErrorString(encoder) : nullptr;
     // A failed map or submission can leave a copied slot without an event.
     // Surface that error on every later call instead of waiting for the slot.
@@ -254,7 +275,13 @@ void NvEncoder::State::init_encoder()
     init.enablePTD = 1;
     init.enableEncodeAsync = config.async;
     init.encodeConfig = &params;
-    check(api.nvEncInitializeEncoder(encoder, &init), "InitializeEncoder");
+    const auto result = api.nvEncInitializeEncoder(encoder, &init);
+    if (config.qpMap && (result == NV_ENC_ERR_UNSUPPORTED_PARAM || result == NV_ENC_ERR_INVALID_PARAM)) {
+        require_device(gpu.device.Get());
+        startup::mark("nvenc_failed", std::format("InitializeEncoder|{}", static_cast<int>(result)));
+        throw QpMapRejected();
+    }
+    check(result, "InitializeEncoder");
 }
 
 void NvEncoder::State::register_event(NV_ENC_EVENT_PARAMS& event)
@@ -465,7 +492,7 @@ void NvEncoder::State::process()
             // session itself stay serialized, including map and bitstream lock.
             if (config.async) {
                 guard.unlock();
-                wait_event(slot.event.completionEvent);
+                wait_event(slot.event.completionEvent, gpu.device.Get());
                 guard.lock();
             }
             extract(slot);
@@ -503,6 +530,8 @@ void NvEncoder::State::close_input()
     std::unique_lock guard(lock);
     if (ring.close()) {
         changed.notify_all();
+        // The worker has been signalled and will unwind even if EOS cannot be sent.
+        require_device(gpu.device.Get());
         NV_ENC_PIC_PARAMS pic{};
         pic.version = NV_ENC_PIC_PARAMS_VER;
         pic.encodePicFlags = NV_ENC_PIC_FLAG_EOS;
@@ -513,7 +542,7 @@ void NvEncoder::State::close_input()
         if (config.async) {
             guard.unlock();
             try {
-                wait_event(eos.completionEvent);
+                wait_event(eos.completionEvent, gpu.device.Get());
             } catch (...) {
                 guard.lock();
                 if (!error)

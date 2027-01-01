@@ -94,7 +94,7 @@ struct Inference {
     {
         std::ifstream file(path, std::ios::binary | std::ios::ate);
         const std::streamoff size = file.tellg();
-        require(size >= 1024 && size <= 64 * 1024 * 1024);
+        require(size >= 0 && valid_plan_size(static_cast<std::uintmax_t>(size)));
         std::vector<char> bytes(static_cast<size_t>(size));
         require(bool(file.seekg(0).read(bytes.data(), size)));
         runtime.reset(createInferRuntime(logger));

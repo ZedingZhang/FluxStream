@@ -1,10 +1,12 @@
 """Tiny synthetic QPC timelines. No programs or hardware needed."""
+import csv
 import json
+from pathlib import Path
 import sys
 
 import pytest
 
-from ml import startup
+from ml import startup, startup_compare
 
 LUID = "0x000000001234abcd"
 
@@ -221,3 +223,71 @@ def test_device_incident_stops_partial_batch_without_losing_the_failed_slot(tmp_
     report = (tmp_path/"report.md").read_text(encoding="utf-8")
     assert "failure @ 445.016 ms" in report and "nvlddmkm #153 +428.041 ms" in report
     assert result["attempts"][3]["host"]["details"]["failure"] == failure
+
+
+def test_cleanup_and_peer_creation_are_required_for_current_reports(tmp_path):
+    save(tmp_path/"manifest.json", dict(case="startup-matrix", trials=40, session_report=2))
+    folder = trial(tmp_path, 2)
+    assert startup.measure(tmp_path)["errors"]
+    for role in ("host", "viewer"):
+        path = folder/f"{role}.json"
+        report = startup.read(path)
+        report.update(exit_kind=report["reason"], drained=True, leased=0, input_keys=0, input_pending=0,
+                      input_dragging=False, input_authorized=False, ai_selected=False, ai_pending=False,
+                      ai_pending_at_close=True)
+        save(path, report)
+        path = folder/f"{role}-startup.csv"
+        if role == "host":
+            path.write_text(path.read_text().replace("ai_load_start,20021000", "ai_load_start,20032000"))
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write("peer_create,20022000,\npeer_created,20023000,\n")
+            if role == "host":
+                stream.write(f"canvas_device,20026000,{LUID}\nai_plugin_loaded,20040000,\n")
+    result = startup.measure(tmp_path)
+    assert not result["errors"] and result["successes"] == 1
+    assert result["groups"][1]["load_p95_ms"] == 500
+    assert result["groups"][1]["roi_p50_ms"] == 700
+    path = folder/"host.json"
+    clean = startup.read(path)
+    save(tmp_path/"manifest.json", dict(case="startup-matrix", trials=40, session_report=3))
+    assert startup.measure(tmp_path)["successes"] == 0
+    viewer = folder/"viewer.json"
+    save(viewer, dict(startup.read(viewer), ai_selected_at_close=False))
+    assert startup.measure(tmp_path)["successes"] == 0
+    clean.update(ai_selected_at_close=True)
+    save(path, clean)
+    assert startup.measure(tmp_path)["successes"] == 1
+    for key, bad in (("ai_selected_at_close", 0), ("input_keys", 1), ("input_authorized", True), ("ai_selected", True), ("leased", False),
+                     ("exit_kind", "unexpected_disconnect"), ("ai_pending", True), ("drained", False)):
+        save(path, dict(clean, **{key: bad}))
+        assert startup.measure(tmp_path)["successes"] == 0
+    save(path, clean)
+    path = folder/"host-startup.csv"
+    events = path.read_text()
+    for old, new in (("peer_created,20023000", "peer_created,20026000"),
+                     ("ai_load_start,20032000", "ai_load_start,20029000"),
+                     (f"canvas_device,20026000,{LUID}", "canvas_device,20026000,na")):
+        path.write_text(events.replace(old, new), encoding="utf-8")
+        assert startup.measure(tmp_path)["errors"]
+
+
+def test_comparison_preserves_incomplete_attempts_and_rejects_mismatches(tmp_path):
+    save(tmp_path/"manifest.json", dict(case="startup-matrix", trials=40))
+    trial(tmp_path, 1)
+    trial(tmp_path, 2, ai_result="failed")
+    trial(tmp_path, 3, outcome="timeout")
+    baseline = Path(__file__).resolve().parents[2]/"docs/samples/startup.csv"
+    startup_compare.write(tmp_path, baseline)
+    path = tmp_path/"comparison.csv"
+    assert "private" not in path.read_text(encoding="utf-8")
+    with path.open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    assert len(rows) == 42 and rows[0]["delta_viewer_present_return_ms"] == "-490.024"
+    assert rows[1]["outcome"] == "ok" and rows[1]["host_ai_failed"] == "plugin"
+    assert rows[1]["delta_host_ai_loaded_ms"] == rows[1]["host_roi_nonempty_ms"] == ""
+    assert rows[2]["outcome"] == "timeout" and rows[2]["delta_viewer_present_return_ms"] == ""
+    assert rows[3]["outcome"] == "not_run" and rows[3]["viewer_present_return_ms"] == ""
+    bad = tmp_path/"other.csv"
+    bad.write_text(baseline.read_text().replace("1,normal,30,False,host", "1,normal,30,False,viewer"), encoding="utf-8")
+    with pytest.raises(ValueError, match="baseline"):
+        startup_compare.write(tmp_path, bad)

@@ -9,6 +9,18 @@ SEGMENTS = ("source_to_capture", "capture_to_submit", "encode", "transport", "de
             "convert", "ready_to_present", "present_call")
 
 
+def drained(report, version):
+    """The first W14 traces (v2) predate the pre-close selection counter."""
+    if version >= 3 and "ai_selected_at_close" not in report:
+        return False
+    return (report.get("drained") is True and type(report.get("ai_pending_at_close")) is bool
+            and type(report.get("ai_selected_at_close", False)) is bool
+            and all(report.get(key) is False for key in
+                    ("ai_pending", "ai_selected", "input_authorized", "input_dragging"))
+            and all(type(report.get(key)) is int and report[key] == 0 for key in
+                    ("leased", "input_keys", "input_pending")))
+
+
 def iter_records(path):
     with path.open(encoding="utf-8-sig", newline="") as stream:
         for row in csv.DictReader(stream):

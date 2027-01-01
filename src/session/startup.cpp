@@ -2,6 +2,7 @@
 
 #include <wrl/client.h>
 
+#include <atomic>
 #include <cstdio>
 #include <format>
 #include <fstream>
@@ -14,6 +15,8 @@ std::mutex guard;
 std::ofstream output;
 bool enabled = false; // Written once, before any worker starts.
 std::set<std::string, std::less<>> recorded;
+std::string scenario;
+std::atomic_bool armed = false;
 
 // All callers hold guard. Flush single milestones even before the normal
 // end-of-session JSON can be produced. Never write diagnostics per frame.
@@ -33,9 +36,17 @@ void open(const std::filesystem::path& directory, bool host, Micros entry)
     output.exceptions(std::ios::failbit | std::ios::badbit);
     output.open(directory / (host ? "host-startup.csv" : "viewer-startup.csv"));
     output << "event,time_us,detail\n";
+    char value[48]{};
+    const DWORD length = GetEnvironmentVariableA("FLUXSTREAM_RECOVERY_TEST", value, sizeof(value));
+    if (length && length < sizeof(value))
+        scenario.assign(value, length);
     enabled = true;
     mark("process_enter", {}, entry);
 }
+
+bool test(std::string_view name) noexcept { return enabled && scenario == name; }
+void arm_device_fault() noexcept { armed = true; }
+bool device_fault_ready() noexcept { return armed.load(); }
 
 void mark(std::string_view event, std::string_view detail, Micros at) noexcept
 {

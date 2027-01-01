@@ -1,4 +1,5 @@
 #include "session/signaling.h"
+#include "session/termination.h"
 #include <windows.h>
 
 #include <cstdio>
@@ -145,6 +146,28 @@ void test_candidate()
 
 void test_session_state()
 {
+    REQUIRE(clean_exit("local_close", false, true));
+    REQUIRE(clean_exit("peer_close", true, false));
+    REQUIRE(!clean_exit("peer_close", false, true));
+    for (auto reason : {"signaling_closed", "peer_disconnected", "ice_failed"}) {
+        REQUIRE(!clean_exit(reason, true, true));
+        REQUIRE(exit_kind(reason) == "unexpected_disconnect");
+    }
+    for (auto reason : {"signaling_timeout", "signaling_io_timeout", "control_timeout", "video_stalled"}) {
+        REQUIRE(!clean_exit(reason, true, true));
+        REQUIRE(exit_kind(reason) == "timeout");
+    }
+    REQUIRE(exit_kind("device_lost") == "device_lost" && !clean_exit("device_lost", true, false));
+    REQUIRE(exit_kind("peer_close") == "peer_close" && exit_kind("local_close") == "local_close");
+    // A matching stop during negotiation has a known sender even before ICE.
+    for (bool isHost : {true, false}) {
+        SignalState peer(isHost, isHost ? session : 0);
+        REQUIRE(peer.accept(isHost ? answer : offer).size() == 1);
+        REQUIRE(peer.accept(stop) == std::vector<Signal>{stop});
+        REQUIRE(rejected([&] { peer.remote_ready(); }));
+    }
+    REQUIRE(!clean_exit("local_close", false, false));
+    REQUIRE(!clean_exit("peer_close", false, false));
     REQUIRE(rejected<std::invalid_argument>([] { SignalState host(true); }));
     SignalState viewer(false);
     REQUIRE(rejected([&] { viewer.remote_ready(); }));

@@ -39,6 +39,7 @@ public:
     RtcPanel(bool host, bool h264, unsigned gpuFps);
     ~RtcPanel();
 
+    void show();
     bool pump();
     const Device* native_device() const;
     Presentation present_native(ID3D11Texture2D* texture);

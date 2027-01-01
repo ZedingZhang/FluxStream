@@ -1,11 +1,13 @@
 #include "canvas.h"
 #include "capture/frame_id.h"
 #include "session/input.h"
+#include "session/render_recovery.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include "session/startup.h"
+#include "video/display.h"
 #include <d2d1.h>
 #include <dwrite.h>
 #include <wrl/client.h>
@@ -80,15 +82,20 @@ Frame make_frame(std::uint32_t frame, std::uint8_t epoch, std::uint32_t seed, in
     return data;
 }
 
-void check(HRESULT hr, std::string_view stage = "canvas_init", IDXGISurface* surface = nullptr)
+void check(HRESULT hr)
 {
     if (FAILED(hr)) {
-        ComPtr<ID3D11Device> device;
-        if (surface)
-            surface->GetDevice(IID_PPV_ARGS(&device));
-        startup::failure(stage, hr, device.Get());
+        startup::failure("canvas_init", hr);
         throw std::runtime_error(std::format("Canvas HRESULT 0x{:08X}", static_cast<unsigned>(hr)));
     }
+}
+
+RenderResult canvas_failure(std::string_view stage, HRESULT hr, IDXGISurface* surface)
+{
+    ComPtr<ID3D11Device> device;
+    surface->GetDevice(IID_PPV_ARGS(&device));
+    startup::failure(stage, hr, device.Get());
+    return render_error(hr == D2DERR_RECREATE_TARGET, !device || display_device_lost(hr, device.Get()));
 }
 
 enum Font { brand, title, label, smallMono, mono, editor, counter, fontCount };
@@ -130,6 +137,8 @@ struct Canvas::Impl {
     ComPtr<IDXGISurface> bound;
     ComPtr<ID2D1RenderTarget> target;
     ComPtr<ID2D1SolidColorBrush> brush;
+    RenderRecovery recovery;
+    bool injected = false;
 
     Impl()
     {
@@ -146,20 +155,43 @@ struct Canvas::Impl {
         }
     }
 
-    void bind(IDXGISurface* surface)
+    RenderResult bind(IDXGISurface* surface)
     {
         if (!surface) throw std::invalid_argument("Canvas requires a DXGI surface");
-        if (surface == bound.Get()) return;
+        if (surface == bound.Get()) return RenderResult::drawn;
         brush.Reset();
         target.Reset();
         bound.Reset();
         const auto props = D2D1::RenderTargetProperties(
             D2D1_RENDER_TARGET_TYPE_DEFAULT,
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), 96, 96);
-        check(factory->CreateDxgiSurfaceRenderTarget(surface, &props, target.GetAddressOf()), "canvas_target", surface);
-        check(target->CreateSolidColorBrush(ColorF(ink), brush.GetAddressOf()), "canvas_brush", surface);
+        if (auto hr = factory->CreateDxgiSurfaceRenderTarget(surface, &props, &target); FAILED(hr))
+            return canvas_failure("canvas_target", hr, surface);
+        if (auto hr = target->CreateSolidColorBrush(ColorF(ink), &brush); FAILED(hr))
+            return canvas_failure("canvas_brush", hr, surface);
         target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         bound = surface;
+        return RenderResult::drawn;
+    }
+
+    RenderResult after_draw(IDXGISurface* surface, HRESULT hr)
+    {
+        if (FAILED(hr))
+            return canvas_failure("canvas_end_draw", hr, surface);
+        const bool deviceFault = startup::test("device_removed") && startup::device_fault_ready();
+        if (!deviceFault && !startup::test("canvas_repeat") && (injected || !startup::test("canvas_target")))
+            return RenderResult::drawn;
+
+        // Simulate only the decision after a successful draw on a healthy
+        // device. A real error always takes precedence and keeps its HRESULT.
+        ComPtr<ID3D11Device> device;
+        if (auto result = surface->GetDevice(IID_PPV_ARGS(&device)); FAILED(result))
+            return canvas_failure("canvas_device", result, surface);
+        if (auto removed = device->GetDeviceRemovedReason(); FAILED(removed))
+            return canvas_failure("canvas_device", removed, surface);
+        startup::mark(deviceFault ? "test_device_removed" : injected ? "test_canvas_repeat" : "test_canvas_target");
+        injected = true;
+        return render_error(true, deviceFault);
     }
 
     ID2D1Brush* paint(Color color)
@@ -375,7 +407,44 @@ struct Canvas::Impl {
         }
         text(740, 691, specimen, editor, ink);
     }
+
+    HRESULT draw(const Frame& frame, std::uint32_t frameId, std::uint8_t epoch,
+                 bool drawMarker, const CanvasInput* input);
 };
+
+HRESULT Canvas::Impl::draw(const Frame& frame, std::uint32_t frameId, std::uint8_t epoch,
+                           bool drawMarker, const CanvasInput* input)
+{
+    const auto size = target->GetPixelSize();
+    const float scale = (std::min)(size.width / 1280.0f, size.height / 720.0f);
+    const float x = (size.width - scale * 1280) * 0.5f;
+    const float y = (size.height - scale * 720) * 0.5f;
+    target->BeginDraw();
+    target->Clear(ColorF(0, 0, 0));
+    target->SetTransform(D2D1::Matrix3x2F(scale, 0, 0, scale, x, y));
+    target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    drawing(frame.angle);
+    inspect(frame);
+    labels(frame);
+    if (input && input->epoch)
+        interaction(*input);
+
+    // The capture reader samples this strip in physical pixels, even with letterboxing.
+    target->SetTransform(D2D1::Matrix3x2F::Identity());
+    target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+    const std::uint64_t marker = encode_marker(frameId, epoch);
+    for (unsigned bit = 0; drawMarker && bit < marker_bits; ++bit) {
+        box(static_cast<float>(bit * cell_width), 0, cell_width, strip_height,
+            ((marker >> bit) & 1u) ? 0xFFFFFF : 0x000000);
+    }
+    if (drawMarker && input && input->epoch) {
+        const auto response = encode_marker(input->response, static_cast<std::uint8_t>(input->epoch));
+        for (unsigned bit = 0; bit < marker_bits; ++bit)
+            box(static_cast<float>(strip_width + bit * cell_width), 0, cell_width, strip_height,
+                ((response >> bit) & 1u) ? 0xFFFFFF : 0x000000);
+    }
+    return target->EndDraw();
+}
 
 Canvas::Canvas() : impl_(std::make_unique<Impl>()) {}
 Canvas::~Canvas() = default;
@@ -390,42 +459,17 @@ void Canvas::reset()
 void Canvas::render(IDXGISurface* surface, std::uint32_t frameId, std::uint8_t epoch,
                     std::uint32_t seed, bool drawMarker, const CanvasInput* input)
 {
-    impl_->bind(surface);
     const auto frame = make_frame(frameId, epoch, seed, input ? input->scroll : 0);
-    auto* target = impl_->target.Get();
-    const auto size = target->GetPixelSize();
-    const float scale = (std::min)(size.width / 1280.0f, size.height / 720.0f);
-    const float x = (size.width - scale * 1280) * 0.5f;
-    const float y = (size.height - scale * 720) * 0.5f;
-    target->BeginDraw();
-    target->Clear(ColorF(0, 0, 0));
-    target->SetTransform(D2D1::Matrix3x2F(scale, 0, 0, scale, x, y));
-    target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-    impl_->drawing(frame.angle);
-    impl_->inspect(frame);
-    impl_->labels(frame);
-    if (input && input->epoch)
-        impl_->interaction(*input);
-
-    // The capture reader samples this strip in physical pixels, even with letterboxing.
-    target->SetTransform(D2D1::Matrix3x2F::Identity());
-    target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
-    const std::uint64_t marker = encode_marker(frameId, epoch);
-    for (unsigned bit = 0; drawMarker && bit < marker_bits; ++bit) {
-        impl_->box(static_cast<float>(bit * cell_width), 0, cell_width, strip_height,
-                   ((marker >> bit) & 1u) ? 0xFFFFFF : 0x000000);
-    }
-    if (drawMarker && input && input->epoch) {
-        const auto response = encode_marker(input->response, static_cast<std::uint8_t>(input->epoch));
-        for (unsigned bit = 0; bit < marker_bits; ++bit)
-            impl_->box(static_cast<float>(strip_width + bit * cell_width), 0, cell_width, strip_height,
-                       ((response >> bit) & 1u) ? 0xFFFFFF : 0x000000);
-    }
-    const auto result = target->EndDraw();
-    if (FAILED(result)) {
-        reset();
-        check(result, "canvas_end_draw", surface);
-    }
+    const auto attempt = [&](bool) {
+        auto result = impl_->bind(surface);
+        if (result == RenderResult::drawn)
+            result = impl_->after_draw(surface, impl_->draw(frame, frameId, epoch, drawMarker, input));
+        if (result != RenderResult::drawn)
+            reset();
+        return result;
+    };
+    if (impl_->recovery.render(attempt))
+        startup::mark("canvas_recovered");
 }
 
 } // namespace flux

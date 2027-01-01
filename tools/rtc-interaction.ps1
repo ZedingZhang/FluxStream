@@ -36,9 +36,9 @@ function Invoke-InteractionTrial([string]$Trial) {
         if ($Trial -eq 'clicks') { Invoke-CanvasClicks } else { Invoke-CanvasRecovery }
         Close-VideoProcess $receiver
         Close-VideoProcess $sender -WaitOnly
-        $tx = Get-Content "$dir/host.json" -Raw | ConvertFrom-Json
-        $rx = Get-Content "$dir/viewer.json" -Raw | ConvertFrom-Json
-        if ($tx.reason -notin 'peer_close','signaling_closed','peer_disconnected' -or $rx.reason -ne 'local_close' -or
+        $tx = Read-RtcReport $dir host disconnected -GpuFps 60 -WithInput
+        $rx = Read-RtcReport $dir viewer disconnected -GpuFps 60 -WithInput
+        if ($tx.reason -ne 'peer_close' -or $rx.reason -ne 'local_close' -or
             $tx.cpu_frame_readbacks -or $rx.cpu_frame_readbacks -or $tx.leased -or $rx.leased) {
             throw "Unexpected shutdown or GPU readback during $Trial"
         }
@@ -46,12 +46,7 @@ function Invoke-InteractionTrial([string]$Trial) {
         foreach ($log in $hostLog,$viewerLog) {
             if ($log) { $log.reader.Dispose() }
         }
-        foreach ($child in $sender,$receiver) {
-            if ($child -and $child.process) {
-                if (!$child.process.HasExited) { $child.process.Kill(); $child.process.WaitForExit(5000) | Out-Null }
-                $child.process.Dispose()
-            }
-        }
+        Complete-GpuTrial $dir $sender $receiver
     }
 }
 
@@ -138,10 +133,10 @@ function Measure-CanvasClicks([string]$Dir, [int]$TimeoutMs) {
 function Invoke-RtcInteraction {
     . "$PSScriptRoot/../tests/rtc-interaction.ps1"
     $timeoutMs = 500
-    Invoke-InteractionTrial clicks
+    Invoke-GuardedGpuTrial "$runDir/clicks" { Invoke-InteractionTrial clicks }
     $metrics = Measure-CanvasClicks "$runDir/clicks" $timeoutMs
     Write-Host "200 clicks, $($metrics.executed) executed, $($metrics.duplicates) duplicates, $($metrics.visible) visible, $($metrics.timeouts) timeouts, p50 $($metrics.input_ms.p50) ms, p95 $($metrics.input_ms.p95) ms"
-    Invoke-InteractionTrial recovery
+    Invoke-GuardedGpuTrial "$runDir/recovery" { Invoke-InteractionTrial recovery }
     $metrics.recovery = $true
     foreach ($role in 'host','viewer') {
         $trace = Import-Csv -LiteralPath "$runDir/recovery/$role-input.csv"
@@ -154,6 +149,6 @@ function Invoke-RtcInteraction {
     $metrics | ConvertTo-Json | Set-Content -LiteralPath "$runDir/metrics.json" -Encoding utf8
     if (!$metrics.recovery -or !$metrics.released -or $metrics.duplicates -or $metrics.executed -ne 200 -or
         $metrics.visible -ne 200 -or $metrics.timeouts) { throw 'Canvas interaction checks failed; see metrics.json' }
-    if (!$metrics.p95_goal_met) { Write-Warning 'Input p95 exceeded the 85 ms performance goal.' }
+    if (!$metrics.p95_goal_met) { throw 'Input p95 exceeded the 85 ms performance goal.' }
     Write-Host 'Drag, focus loss, text, wheel, revoke and disconnect checks passed.'
 }

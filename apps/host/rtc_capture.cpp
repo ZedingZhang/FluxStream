@@ -5,6 +5,8 @@
 #include "session/startup.h"
 #include "session/wakeup.h"
 #include "roi/motion.h"
+#include "roi/stream.h"
+#include "session/render_recovery.h"
 #include "video/display.h"
 #include "video/readback.h"
 
@@ -77,10 +79,52 @@ bool pump()
     return true;
 }
 
+// WGC captures a window and delivers a texture on the media device. It
+// does not require the synthetic window's swap chain to use that device.
+// Keep Direct2D drawing off the context registered with CUDA and NVENC.
+Device canvas_device(const Device& media, roi::Stream* ai)
+{
+    if (!ai || ai->status() != roi::Status::loading)
+        return media;
+    Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
+    Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+    Device canvas;
+    auto hr = media.device.As(&dxgi);
+    if (SUCCEEDED(hr))
+        hr = dxgi->GetAdapter(&adapter);
+    if (SUCCEEDED(hr))
+        hr = D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                               nullptr, 0, D3D11_SDK_VERSION, &canvas.device, nullptr, &canvas.context);
+    if (FAILED(hr)) {
+        startup::failure("canvas_device", hr, media.device.Get());
+        if (display_device_lost(hr, media.device.Get()))
+            throw RenderFailure("device_lost");
+        // Keep ordinary video available if we cannot isolate the optional
+        // backend. No frame has been submitted and the loader is still idle.
+        ai->cancel_before_video();
+        return media;
+    }
+    startup::device("canvas_device", canvas.device.Get());
+    return canvas;
+}
+
+SwapChain canvas_chain(const Device& render, HWND window)
+{
+    try {
+        return SwapChain(render, window);
+    } catch (const winrt::hresult_error& error) {
+        // The isolated device can fail while the media device is still healthy.
+        startup::failure("canvas_swap_chain", error.code(), render.device.Get());
+        if (display_device_lost(error.code(), render.device.Get()))
+            throw RenderFailure("device_lost");
+        throw;
+    }
+}
+
 // Both transports use the same canvas, capture cadence and pixel marker.
 // WGC can omit or repeat a draw, so the draw counter alone cannot identify
 // the picture returned by acquire().
-void run(const Device& gpu, unsigned fps, std::stop_token stop, LocalVideo* local, const Monitor& monitor,
+void run(const Device& gpu, unsigned fps, std::stop_token stop, LocalVideo* local, roi::Stream* ai,
          const CanvasSnapshot& snapshot, const RtcCaptureCallback& onFrame)
 {
     if (!WindowCapture::supported())
@@ -88,7 +132,8 @@ void run(const Device& gpu, unsigned fps, std::stop_token stop, LocalVideo* loca
     const unsigned width = local ? local->width : 1920, height = local ? local->height : 1080;
     const unsigned seed = local ? local->seed : 1337;
     SourceWindow source(width, height, local != nullptr);
-    SwapChain input(gpu, source.hwnd);
+    const auto render = canvas_device(gpu, ai);
+    auto input = canvas_chain(render, source.hwnd);
     Canvas canvas;
     Readback readback(gpu);
     roi::Motion motion;
@@ -99,7 +144,7 @@ void run(const Device& gpu, unsigned fps, std::stop_token stop, LocalVideo* loca
     std::uint32_t frame = 0, firstExpected = 1;
     const auto draw = [&] {
         const auto view = snapshot ? snapshot() : CanvasInput{};
-        if (monitor && (epoch != view.epoch || response != view.response || scroll != view.scroll)) {
+        if (ai && (epoch != view.epoch || response != view.response || scroll != view.scroll)) {
             ++layout;
             epoch = view.epoch;
             response = view.response;
@@ -107,7 +152,14 @@ void run(const Device& gpu, unsigned fps, std::stop_token stop, LocalVideo* loca
         }
         canvas.render(input.surface(), ++frame, 0, seed, true, view.epoch ? &view : nullptr);
         draws[frame % draws.size()] = {frame, now_us(), layout};
-        input.present();
+        try {
+            input.present();
+        } catch (const winrt::hresult_error& error) {
+            startup::failure("canvas_present", error.code(), render.device.Get());
+            if (display_device_lost(error.code(), render.device.Get()))
+                throw RenderFailure("device_lost");
+            throw;
+        }
     };
     if (local)
         ShowWindow(source.hwnd, SW_SHOWNOACTIVATE);
@@ -152,7 +204,7 @@ void run(const Device& gpu, unsigned fps, std::stop_token stop, LocalVideo* loca
             captured = true;
             startup::mark("first_capture", {}, received);
         }
-        const bool sampleMotion = monitor && monitor();
+        const bool sampleMotion = ai && ai->sampling();
         if (sampleMotion)
             motion.sample(gpu.device.Get(), capture.texture());
         const auto sample = readback.marker(capture.texture());
@@ -175,20 +227,22 @@ void run(const Device& gpu, unsigned fps, std::stop_token stop, LocalVideo* loca
 
 } // namespace
 
-void run_rtc_capture(const Device& gpu, unsigned fps, std::stop_token stop, const Monitor& monitor,
+void run_rtc_capture(const Device& gpu, unsigned fps, std::stop_token stop, roi::Stream& ai,
                      const CanvasSnapshot& snapshot, const RtcCaptureCallback& onFrame)
 {
     try {
-        run(gpu, fps, stop, nullptr, monitor, snapshot, onFrame);
+        run(gpu, fps, stop, nullptr, &ai, snapshot, onFrame);
     } catch (const winrt::hresult_error& error) {
         startup::failure("rtc_capture", error.code(), gpu.device.Get());
+        if (display_device_lost(error.code(), gpu.device.Get()))
+            throw RenderFailure("device_lost");
         throw;
     }
 }
 
 void run_local_capture(const Device& gpu, LocalVideo& local)
 {
-    run(gpu, local.fps, {}, &local, {}, {},
+    run(gpu, local.fps, {}, &local, nullptr, {},
         [&](ID3D11Texture2D* texture, std::uint32_t content, Micros source, Micros wgc, Micros received, const roi::View&) {
             local.capture(texture, content, source, wgc, received);
         });

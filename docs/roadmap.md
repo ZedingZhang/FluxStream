@@ -4,7 +4,7 @@
 
 首版交付 Windows 上两个可以独立启动的程序。Viewer 通过真实压缩视频查看 Host 的测试画布，点击和输入能改变画面。降低码率后，可以在同一组代码、表格和 CAD 标注上验证 AI 能否提高可读性。配套[技术设计与实验方法](architecture.md)解释接口、数据流、性能测量和失败路径。
 
-首版后的第 13 周已完成[首帧诊断与重复启动基线](week-13.md)。下表保留首版 12 周的安排。
+首版后的第 13 周完成了[首帧诊断与重复启动基线](week-13.md)。第 14 周增加了[文字增强回退、设备错误退出与同名重连验证](week-14.md)。下表保留首版 12 周的安排。
 
 ## 先看里程碑
 
@@ -58,7 +58,7 @@ FluxStream/
 
 ## 快速验证约定
 
-以下命令在已启用 MSVC x64 的项目根目录 PowerShell 中运行。当前 lab 脚本支持 doctor、capture、encoder-probe、qp-check、local-video、rtc-smoke、rate-step、rtc-gpu、rtc-interaction、ai-overload、quality-baseline、quality-final、soak 和 startup-matrix。
+以下命令在已启用 MSVC x64 的项目根目录 PowerShell 中运行。当前 lab 脚本支持 doctor、capture、encoder-probe、qp-check、local-video、rtc-smoke、rate-step、rtc-gpu、rtc-interaction、recovery、ai-overload、quality-baseline、quality-final、soak 和 startup-matrix。
 
 ```powershell
 cmake --preset win-release
@@ -77,7 +77,7 @@ pwsh -File tools/lab.ps1 -Case rtc-interaction
 pwsh -File tools/lab.ps1 -Case quality-baseline
 ```
 
-验证脚本负责启动与关闭测试程序，限制运行时长，将日志和结果保存到 `runs/<run_id>/`。local-video、rtc-smoke、rate-step、rtc-gpu、rtc-interaction、ai-overload、quality-final、soak 和 startup-matrix 场景会启动 Host 和 Viewer 两个独立进程。每周工作结束时保存能运行的版本、环境清单和一次基准。单元测试可以在无桌面环境运行，WGC 与呈现测试需要交互式桌面。
+验证脚本负责启动与关闭测试程序，限制运行时长，将日志和结果保存到 `runs/<run_id>/`。local-video、rtc-smoke、rate-step、rtc-gpu、rtc-interaction、recovery、ai-overload、quality-final、soak 和 startup-matrix 场景会启动 Host 和 Viewer 两个独立进程。每周工作结束时保存能运行的版本、环境清单和一次基准。单元测试可以在无桌面环境运行，WGC 与呈现测试需要交互式桌面。
 
 ## 阶段 1 · W01 · 可重复的采集源
 

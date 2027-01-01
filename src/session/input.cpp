@@ -83,14 +83,39 @@ std::optional<Input> decode_input(std::span<const std::uint8_t, 32> bytes, bool 
     return e;
 }
 
-void ViewerInput::authorize(unsigned epoch)
+void ViewerInput::open(Micros now)
 {
-    epoch_ = epoch;
+    close();
+    permissionSince_ = now;
+}
+
+void ViewerInput::close()
+{
+    *this = {};
+}
+
+bool ViewerInput::authorize(const Input& event, Micros now)
+{
+    // A new Host may reuse both the pipe name and epoch 1. Both endpoints
+    // share QPC, so no grant or revoke may predate this connection.
+    if (!permissionSince_ || !valid(event) || event.time < permissionSince_ || event.time > now)
+        return false;
+    if (event.action == Action::grant) {
+        if (event.epoch <= lastEpoch_ || now - event.time >= lease)
+            return false;
+        epoch_ = lastEpoch_ = event.epoch;
+    } else if (event.action == Action::revoke && event.epoch == epoch_) {
+        epoch_ = 0;
+    } else {
+        return false;
+    }
+    permissionSince_ = event.time;
     layout_ = 1;
     nextHeartbeat_ = 0;
     wheelDelta_ = 0;
     dragging_ = false;
     events_.clear();
+    return true;
 }
 
 void ViewerInput::set_ready(bool ready, Micros now)
@@ -176,7 +201,13 @@ void HostInput::revoke()
 {
     release();
     view_ = {};
-    deadline_ = 0;
+    granted_ = deadline_ = 0;
+}
+
+void HostInput::close()
+{
+    // Sequence numbers persist across grants, but a new peer starts at 1.
+    *this = {};
 }
 
 bool HostInput::apply(const Input& e, Micros now)

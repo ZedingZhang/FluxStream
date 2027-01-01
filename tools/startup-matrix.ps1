@@ -43,14 +43,36 @@ function Get-StartupDriverEvents($Attempt) {
 function Test-StartupDeviceError([string]$Directory) {
     # DXGI device removed/hung/reset/internal error, D2D target loss, or a
     # failing GetDeviceRemovedReason. A simulated E_FAIL has no real device.
-    foreach ($row in (Get-ChildItem "$Directory/*-startup.csv" | Import-Csv)) {
-        if ($row.event -notlike 'failure*') { continue }
-        $fields = $row.detail -split '\|'
-        if ($fields[1] -match '^0x(887A00(05|06|07|20)|8899000C)$' -or $fields[2] -match '^0x[89A-F]') {
-            return $true
+    foreach ($log in Get-ChildItem "$Directory/*-startup.csv") {
+        $simulated = $false
+        foreach ($row in Import-Csv -LiteralPath $log.FullName) {
+            if ($row.event -eq 'test_device_removed') { $simulated = $true }
+            if ($row.event -eq 'exit' -and $row.detail -eq 'device_lost' -and !$simulated) { return $true }
+            if ($row.event -notlike 'failure*') { continue }
+            $fields = $row.detail -split '\|'
+            if ($fields[1] -match '^0x(887A00(05|06|07|20)|8899000C)$' -or $fields[2] -match '^0x[89A-F]') {
+                return $true
+            }
         }
     }
     return $false
+}
+
+# Share the matrix stop rule with the other W14 multi-session tests. Always
+# retain evidence, including when a trial throws before writing its report.
+function Invoke-GuardedGpuTrial([string]$Directory, [scriptblock]$Run) {
+    $health = [ordered]@{ utc = [datetime]::UtcNow.ToString('o'); driver_events = @(); driver_query = 'unavailable' }
+    try {
+        & $Run
+    } finally {
+        Start-Sleep -Seconds 3
+        Get-StartupDriverEvents $health
+        $health.device_error = Test-StartupDeviceError $Directory
+        $health | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$Directory/health.json" -Encoding utf8
+        if ($health.driver_events.Count -or $health.device_error) {
+            throw "Display device incident. Batch stopped. Inspect the desktop and $Directory before another run."
+        }
+    }
 }
 
 function Wait-StartupPair($Attempt, $Children, [string]$Directory) {
@@ -80,7 +102,7 @@ function Wait-StartupPair($Attempt, $Children, [string]$Directory) {
         $rx.ExitCode -or $tx.ExitCode) { return 'close_error' }
     $a = Read-RtcReport $Directory host disconnected -GpuFps $Attempt.fps
     $b = Read-RtcReport $Directory viewer disconnected -GpuFps $Attempt.fps
-    if ($b.reason -ne 'local_close' -or $a.reason -notin 'peer_close','signaling_closed','peer_disconnected' -or
+    if ($b.reason -ne 'local_close' -or $a.reason -ne 'peer_close' -or
         $a.selected_pair.local_port -ne $b.selected_pair.remote_port -or
         $a.selected_pair.remote_port -ne $b.selected_pair.local_port) { return 'invalid_report' }
     return 'ok'
@@ -93,14 +115,17 @@ function Close-StartupChildren($Children, $Attempt, [string]$Directory) {
         try {
             try {
                 # Give the surviving peer a chance to report its own exit reason.
-                if (!$p.HasExited -and !$p.WaitForExit(5000)) {
+                if (!$p) {
+                    # Close-VideoProcess already confirmed a normal exit.
+                    $Attempt[$role].exit_code = $Children[$role].exit_code
+                } elseif (!$p.HasExited -and !$p.WaitForExit(5000)) {
                     $p.Kill()
                     $Attempt[$role].killed = $true
                     if (!$p.WaitForExit(5000)) { throw "Cannot stop $role" }
                 }
-                $Attempt[$role].exit_code = $p.ExitCode
+                if ($p) { $Attempt[$role].exit_code = $p.ExitCode }
                 $Children[$role].errors.Result | Set-Content -LiteralPath "$Directory/$role-stderr.txt" -Encoding utf8
-            } finally { $p.Dispose() }
+            } finally { if ($p) { $p.Dispose() } }
         } catch {
             # An I/O error or a process that raced Kill must not skip its peer.
             $Attempt[$role].cleanup_error = $true
@@ -109,6 +134,29 @@ function Close-StartupChildren($Children, $Attempt, [string]$Directory) {
         }
     }
     return $clean
+}
+
+# Keep evidence for both endpoints even if the first process failed before
+# .ready. A surviving peer gets a chance to report the disconnect on its own.
+function Complete-GpuTrial([string]$Directory, $Sender, $Receiver) {
+    $children = @{}
+    $attempt = [ordered]@{}
+    if ($Sender) { $children.host = $Sender }
+    if ($Receiver) { $children.viewer = $Receiver }
+    foreach ($role in $children.Keys) {
+        $child = $children[$role]
+        $attempt[$role] = @{ pid = $child.pid; killed = $child.killed; exit_code = $null }
+    }
+    if ($Sender -and $Sender.process -and $Receiver -and $Receiver.process) {
+        try {
+            if (!$Sender.process.HasExited -and !$Receiver.process.HasExited) {
+                $null = $Receiver.process.CloseMainWindow()
+            }
+        } catch { Write-Warning "Cannot request normal close in $Directory" }
+    }
+    $clean = Close-StartupChildren $children $attempt $Directory
+    $attempt | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath "$Directory/children.json" -Encoding utf8
+    if (!$clean) { throw "Child cleanup failed in $Directory" }
 }
 
 function Invoke-StartupAttempt([int]$Index, [int]$Fps, [bool]$Ai, [string]$Mode = 'normal') {
@@ -179,4 +227,9 @@ function Invoke-StartupMatrix([string]$Python) {
     }
     if ($LASTEXITCODE) { throw "Startup verification failed. Inspect $runDir" }
     Write-Host "Startup evidence saved to $runDir/report.md"
+    $result = Get-Content -LiteralPath "$runDir/startup.json" -Raw | ConvertFrom-Json
+    if ($result.successes -ne 40 -or $result.groups.Count -ne 4 -or
+        ($result.groups | Where-Object target_met -NE $true)) {
+        throw 'Startup evidence is complete, but the 40/40 or per-group p95 target was missed.'
+    }
 }

@@ -1,5 +1,6 @@
 #include "rtc_panel.h"
 #include "flux_rtc.h"
+#include "session/render_recovery.h"
 #include "session/startup.h"
 #include "video/display.h"
 #include "video/readback.h"
@@ -18,6 +19,7 @@
 #include <exception>
 #include <format>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 #include <utility>
 
@@ -50,10 +52,17 @@ PhaseLabel describe(RtcPhase phase, bool host)
     case RtcPhase::waiting: return {L"等待连接", muted, host ? L"等待 Viewer 加入" : L"正在查找 Host"};
     case RtcPhase::connecting: return {L"正在协商", blue, L"正在建立 WebRTC 连接"};
     case RtcPhase::live: return {L"已连接 · 只读", mint, {}};
-    case RtcPhase::disconnected: return {L"已断开", amber, L"会话已断开"};
-    default: return {L"连接失败", red, L"无法建立 WebRTC 连接"};
+    case RtcPhase::disconnected: return {L"已断开", amber, L"本次连接已结束"};
+    default: return {L"连接失败", red, L"本次连接已结束"};
     }
 }
+
+RenderResult panel_failure(std::string_view stage, HRESULT hr, ID3D11Device* device = nullptr)
+{
+    startup::failure(stage, hr, device);
+    return render_error(hr == D2DERR_RECREATE_TARGET, display_device_lost(hr, device));
+}
+
 // The decoder and this swap chain share a protected immediate context.
 // The UI keeps one GPU copy for repaints after the sink lease is released.
 struct NativePanel {
@@ -62,7 +71,7 @@ struct NativePanel {
     Readback readback{gpu};
     ComPtr<ID3D11Texture2D> retained;
     ComPtr<ID2D1Bitmap> video;
-    bool hasImage = false, turn = false;
+    bool hasImage = false, turn = false, injected = false;
     unsigned lastFrame = 0;
 
     NativePanel(const Device& device, HWND window) : gpu(device), output(gpu, window, true)
@@ -77,15 +86,26 @@ struct NativePanel {
         desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
         desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
         check_hresult(gpu.device->CreateTexture2D(&desc, nullptr, &retained));
+    }
+
+    ID2D1DeviceContext* prepare(bool rebuild)
+    {
+        if (rebuild) {
+            video.Reset();
+            output.reset_context(gpu);
+        }
+        auto* dc = output.prepare_target();
+        if (video)
+            return dc;
         ComPtr<IDXGISurface> surface;
         check_hresult(retained.As(&surface));
-        auto* dc = output.prepare_target();
         dc->SetUnitMode(D2D1_UNIT_MODE_DIPS);
         const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
-            D2D1::PixelFormat(desc.Format, D2D1_ALPHA_MODE_IGNORE));
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
         ComPtr<ID2D1Bitmap1> image;
         check_hresult(dc->CreateBitmapFromDxgiSurface(surface.Get(), &props, &image));
         video = image;
+        return dc;
     }
 };
 } // namespace
@@ -100,7 +120,8 @@ struct RtcPanel::Impl {
     D2D1_RECT_F grantButton{};
     HWND window = nullptr;
     D2D1_SIZE_U bounds{};
-    bool closed = false;
+    bool closed = false, deferredPaint = false;
+    RenderRecovery recovery;
     std::exception_ptr paintError;
     RtcStatus status;
     std::vector<std::uint8_t> pixels;
@@ -152,23 +173,20 @@ struct RtcPanel::Impl {
                                  WS_OVERLAPPEDWINDOW, x, y, w, h, nullptr, nullptr, wc.hInstance, this);
         if (!window)
             winrt::throw_last_error();
+        // Keep window ownership exception-safe until construction completes.
+        std::unique_ptr<std::remove_pointer_t<HWND>, decltype(&DestroyWindow)> pending(window, DestroyWindow);
         const BOOL dark = TRUE;
         DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
-        if (gpuFps && !host) {
-            const auto gpu = create_device();
-            startup::device("device_created", gpu.device.Get());
-            try {
-                native = std::make_unique<NativePanel>(gpu, window);
-            } catch (const winrt::hresult_error& e) {
-                startup::failure("viewer_panel_init", e.code(), gpu.device.Get());
-                throw;
-            }
-        }
         set_title();
-        ShowWindow(window, SW_SHOWNOACTIVATE);
+        pending.release();
     }
 
     ~Impl() { native.reset(); DestroyWindow(window); }
+
+    bool terminal() const
+    {
+        return status.phase == RtcPhase::failed || status.phase == RtcPhase::disconnected;
+    }
 
     PhaseLabel phase_label(RtcPhase phase) const
     {
@@ -224,7 +242,8 @@ struct RtcPanel::Impl {
             return 0;
         }
         case WM_KEYDOWN:
-            if (self->host && self->status.ai != roi::Status::absent && self->status.phase == RtcPhase::live &&
+            if (self->host && self->status.ai != roi::Status::absent && self->status.ai != roi::Status::unavailable &&
+                self->status.phase == RtcPhase::live &&
                 key == VK_F7 && !(data & (1 << 30)) && self->command != VK_F8) {
                 self->command = VK_F7;
                 return 0;
@@ -256,7 +275,7 @@ struct RtcPanel::Impl {
             PAINTSTRUCT ps{};
             BeginPaint(hwnd, &ps);
             try {
-                if (!IsIconic(hwnd))
+                if (!self->paintError && !IsIconic(hwnd))
                     self->paint();
             } catch (...) {
                 self->paintError = std::current_exception();
@@ -275,8 +294,13 @@ struct RtcPanel::Impl {
         // A rejected surface does not consume the acquired swap-chain turn.
         if (!view.turn) {
             const auto wait = WaitForSingleObject(view.output.ready(), 50);
-            if (wait == WAIT_TIMEOUT)
+            if (wait == WAIT_TIMEOUT) {
+                if (auto hr = view.gpu.device->GetDeviceRemovedReason(); FAILED(hr)) {
+                    startup::failure("viewer_wait", hr, view.gpu.device.Get());
+                    throw RenderFailure("device_lost");
+                }
                 return {};
+            }
             if (wait != WAIT_OBJECT_0)
                 winrt::throw_last_error();
             view.turn = true;
@@ -300,10 +324,24 @@ struct RtcPanel::Impl {
             view.gpu.context->CopyResource(view.retained.Get(), texture);
             view.hasImage = true;
         }
-        const auto drawn = draw(*view.output.prepare_target(), view.video);
-        if (FAILED(drawn))
-            startup::failure("viewer_draw", drawn, view.gpu.device.Get());
-        check_hresult(drawn);
+        const bool recovered = recovery.render([&](bool rebuild) {
+            try {
+                auto* target = view.prepare(rebuild);
+                const auto hr = draw(*target, view.video);
+                if (FAILED(hr))
+                    return panel_failure("viewer_draw", hr, view.gpu.device.Get());
+            } catch (const winrt::hresult_error& e) {
+                return panel_failure("viewer_target", e.code(), view.gpu.device.Get());
+            }
+            if (texture && !view.injected && startup::test("viewer_target")) {
+                if (auto hr = view.gpu.device->GetDeviceRemovedReason(); FAILED(hr))
+                    return panel_failure("viewer_device", hr, view.gpu.device.Get());
+                view.injected = true;
+                startup::mark("test_viewer_target");
+                return RenderResult::target_lost;
+            }
+            return RenderResult::drawn;
+        });
         if (snapshot)
             view.readback.save_preview(view.output.surface(), *snapshot);
         try {
@@ -312,9 +350,13 @@ struct RtcPanel::Impl {
             result.returned = now_us();
         } catch (const winrt::hresult_error& e) {
             startup::failure("viewer_present", e.code(), view.gpu.device.Get());
+            if (display_device_lost(e.code(), view.gpu.device.Get()))
+                throw RenderFailure("device_lost");
             throw;
         }
         view.turn = false;
+        if (recovered)
+            startup::mark("viewer_recovered");
         return result;
     }
 
@@ -323,25 +365,33 @@ struct RtcPanel::Impl {
         if (!bounds.width || !bounds.height)
             return;
         if (native) {
-            if (!paint_native(nullptr).present)
-                InvalidateRect(window, nullptr, FALSE);
+            // Give the session loop a turn before waiting on a busy chain again.
+            deferredPaint = !paint_native(nullptr).present;
             return;
         }
-        if (!screen) {
-            const auto props = D2D1::HwndRenderTargetProperties(window, bounds, D2D1_PRESENT_OPTIONS_IMMEDIATELY);
-            check_hresult(factory->CreateHwndRenderTarget(D2D1::RenderTargetProperties(), props, &screen));
-        } else if (screen->GetPixelSize() != bounds) {
-            check_hresult(screen->Resize(bounds));
-        }
-        const auto result = draw(*screen.Get(), video);
-        if (result == D2DERR_RECREATE_TARGET) {
-            startup::failure("panel_draw", result);
-            video.Reset();
-            screen.Reset();
-            InvalidateRect(window, nullptr, FALSE);
-        } else {
-            check_hresult(result);
-        }
+        const bool recovered = recovery.render([&](bool rebuild) {
+            if (rebuild) {
+                video.Reset();
+                screen.Reset();
+            }
+            try {
+                if (!screen) {
+                    const auto props = D2D1::HwndRenderTargetProperties(window, bounds, D2D1_PRESENT_OPTIONS_IMMEDIATELY);
+                    // An HWND target has no queryable D3D device. Switch to
+                    // software on loss, and always use it for the end screen.
+                    const auto type = rebuild || terminal() ? D2D1_RENDER_TARGET_TYPE_SOFTWARE : D2D1_RENDER_TARGET_TYPE_DEFAULT;
+                    check_hresult(factory->CreateHwndRenderTarget(D2D1::RenderTargetProperties(type), props, &screen));
+                } else if (screen->GetPixelSize() != bounds) {
+                    check_hresult(screen->Resize(bounds));
+                }
+                const auto hr = draw(*screen.Get(), video);
+                return FAILED(hr) ? panel_failure("panel_draw", hr) : RenderResult::drawn;
+            } catch (const winrt::hresult_error& e) {
+                return panel_failure("panel_target", e.code());
+            }
+        });
+        if (recovered)
+            startup::mark("panel_recovered");
     }
 
     HRESULT draw(ID2D1RenderTarget& target, ComPtr<ID2D1Bitmap>& bitmap)
@@ -400,12 +450,14 @@ struct RtcPanel::Impl {
                  value, blue, DWRITE_TEXT_ALIGNMENT_TRAILING);
             text(margin, w, cy - 69, gpuFps ? L"WGC  →  NV12  →  NVENC  →  WebRTC" : L"D3D11  →  NV12  →  NVENC  →  WebRTC", value, muted);
             if (status.ai != roi::Status::absent) {
-                const auto note = status.ai == roi::Status::on ? L"F7   文字增强 · 已启用" :
+                const bool unavailable = status.ai == roi::Status::unavailable;
+                const auto note = unavailable ? (status.paused ? L"文字增强不可用 · 视频已暂停" : L"文字增强不可用 · 普通视频可用") :
+                                  status.ai == roi::Status::on ? L"F7   文字增强 · 已启用" :
                                   status.ai == roi::Status::observing ? L"F7   文字增强 · 仅推理" :
                                   status.ai == roi::Status::off ? L"F7   文字增强 · 已关" :
                                   status.ai == roi::Status::fallback ? L"F7   文字增强 · 回退" : L"F7   文字增强 · 等待";
                 text(margin, w - margin, cy - 69, note, value, status.ai == roi::Status::on ? mint :
-                     status.ai == roi::Status::fallback ? amber : muted, DWRITE_TEXT_ALIGNMENT_TRAILING);
+                     unavailable || status.ai == roi::Status::fallback ? amber : muted, DWRITE_TEXT_ALIGNMENT_TRAILING);
             }
             const auto metric = [&](float left, Text name, Text numberText, Color color) {
                 const float right = left + (w - margin * 2) / 4 - 10;
@@ -507,8 +559,36 @@ struct RtcPanel::Impl {
 RtcPanel::RtcPanel(bool host, bool h264, unsigned gpuFps) : impl_(std::make_unique<Impl>(host, h264, gpuFps)) {}
 RtcPanel::~RtcPanel() = default;
 
+// The diagnostic window outlives a failed GPU initialization and can paint
+// the terminal state in software even if there was never a swap chain.
+void RtcPanel::show()
+{
+    if (impl_->gpuFps && !impl_->host) {
+        Device gpu;
+        try {
+            if (startup::test("viewer_init")) {
+                startup::mark("test_viewer_init");
+                throw std::runtime_error("Simulated device creation failure");
+            }
+            gpu = create_device();
+            startup::device("device_created", gpu.device.Get());
+            impl_->native = std::make_unique<NativePanel>(gpu, impl_->window);
+        } catch (const winrt::hresult_error& e) {
+            startup::failure("viewer_panel_init", e.code(), gpu.device.Get());
+            throw RenderFailure(display_device_lost(e.code(), gpu.device.Get()) ?
+                                "device_lost" : "viewer_initialization");
+        } catch (const std::exception&) {
+            startup::mark("viewer_init_failed");
+            throw RenderFailure("viewer_initialization");
+        }
+    }
+    ShowWindow(impl_->window, SW_SHOWNOACTIVATE);
+}
+
 bool RtcPanel::pump()
 {
+    if (std::exchange(impl_->deferredPaint, false))
+        InvalidateRect(impl_->window, nullptr, FALSE);
     MSG msg{};
     while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
         if (msg.message == WM_QUIT)
@@ -528,11 +608,15 @@ const Device* RtcPanel::native_device() const
 
 RtcPanel::Presentation RtcPanel::present_native(ID3D11Texture2D* texture)
 {
+    if (!impl_->native)
+        return {};
     if (IsIconic(impl_->window))
         return {.minimized = true};
     auto result = impl_->paint_native(texture);
-    if (result.present)
+    if (result.present) {
+        impl_->deferredPaint = false;
         ValidateRect(impl_->window, nullptr);
+    }
     return result;
 }
 
@@ -542,7 +626,7 @@ unsigned RtcPanel::take_key() { return std::exchange(impl_->command, 0); }
 
 void RtcPanel::image(const std::uint8_t* bgra)
 {
-    if (impl_->status.phase == RtcPhase::disconnected || impl_->status.phase == RtcPhase::failed)
+    if (impl_->terminal())
         return;
     impl_->pixels.assign(bgra, bgra + impl_->width * impl_->height * 4);
     InvalidateRect(impl_->window, nullptr, FALSE);
@@ -556,10 +640,22 @@ void RtcPanel::update(const RtcStatus& status)
     const bool changed = impl_->status.phase != status.phase || impl_->status.paused != status.paused ||
                          impl_->status.epoch != status.epoch;
     impl_->status = status;
+    if (impl_->terminal()) {
+        // Session teardown has drained the decoder. Drop even the panel's
+        // private image and swap chain before any queued paint or snapshot.
+        impl_->native.reset();
+        impl_->video.Reset();
+        impl_->screen.Reset();
+        impl_->recovery = {};
+        impl_->paintError = nullptr;
+        impl_->deferredPaint = false;
+        impl_->command = 0;
+    }
     if (changed)
         impl_->set_title();
-    if (status.paused || status.phase == RtcPhase::waiting ||
-        status.phase == RtcPhase::disconnected || status.phase == RtcPhase::failed) {
+    if (impl_->terminal() && !impl_->closed && !IsWindowVisible(impl_->window))
+        ShowWindow(impl_->window, SW_SHOWNOACTIVATE);
+    if (status.paused || status.phase == RtcPhase::waiting || impl_->terminal()) {
         impl_->pixels.clear();
         if (impl_->native)
             impl_->native->hasImage = false;
@@ -584,7 +680,8 @@ void RtcPanel::snapshot(const std::filesystem::path& file)
     check_hresult(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)));
     check_hresult(wic->CreateBitmap(bounds.width, bounds.height, GUID_WICPixelFormat32bppPBGRA,
                                     WICBitmapCacheOnLoad, &surface));
-    check_hresult(impl_->factory->CreateWicBitmapRenderTarget(surface.Get(), D2D1::RenderTargetProperties(), &target));
+    const auto props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE);
+    check_hresult(impl_->factory->CreateWicBitmapRenderTarget(surface.Get(), props, &target));
     check_hresult(impl_->draw(*target.Get(), video));
     ComPtr<IWICStream> stream;
     ComPtr<IWICBitmapEncoder> encoder;

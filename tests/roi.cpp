@@ -1,4 +1,6 @@
 #include "roi/policy.h"
+#include "roi/load.h"
+#include "roi/backend.h"
 #include "session/video_progress.h"
 
 #include <algorithm>
@@ -41,6 +43,33 @@ int age()
 
 int fallback()
 {
+    CHECK(!valid_plan_size(1023) && valid_plan_size(1024));
+    CHECK(valid_plan_size(64*1024*1024) && !valid_plan_size(64*1024*1024+1));
+    LoadGate gate;
+    gate.begin(100);
+    CHECK(gate.loading() && !gate.ready());
+    CHECK(gate.observe(99 + LoadGate::budget) == LoadGate::State::loading);
+    CHECK(gate.observe(100 + LoadGate::budget) == LoadGate::State::timeout);
+    CHECK(!gate.publish(true, 101 + LoadGate::budget) && !gate.ready());
+    CHECK(gate.close() == LoadGate::State::timeout);
+    gate.begin(102);
+    CHECK(!gate.wait_for_video());
+    CHECK(!gate.publish(true, 101) && !gate.ready() && !gate.loading());
+    LoadGate slow;
+    slow.begin(100);
+    CHECK(!slow.publish(true, 100 + LoadGate::budget));
+    CHECK(slow.observe(100 + LoadGate::budget) == LoadGate::State::timeout);
+    LoadGate loaded;
+    loaded.begin(100);
+    CHECK(loaded.wait_for_video());
+    CHECK(loaded.publish(true, 101));
+    CHECK(loaded.observe(101 + LoadGate::budget) == LoadGate::State::ready);
+    loaded.close();
+    CHECK(!loaded.ready());
+    LoadGate bad;
+    bad.begin(100);
+    CHECK(!bad.publish(false, 101) && bad.observe(102) == LoadGate::State::failed);
+    CHECK(!bad.publish(true, 103) && !bad.ready());
     for (auto reason : {"missing", "plugin", "load", "disabled", "gpu_busy", "runtime", "reset"}) {
         Policy p;
         auto failure = p.step(sample(1, 100), 100, false, reason);

@@ -4,6 +4,9 @@
 #include "rtc_input.h"
 #include "rtc_trace.h"
 #include "session/startup.h"
+#include "session/termination.h"
+#include "session/render_recovery.h"
+#include "video/display.h"
 #include "session/video_progress.h"
 #include "video/color.h"
 #include "flux_rtc.h"
@@ -124,7 +127,7 @@ public:
                     auto device = media->device();
                     device.reads = std::make_shared<ReadTotals>();
                     ColorConverter converter(device, FR_WIDTH, FR_HEIGHT, fps);
-                    capture(device, fps, stop, [&] { return media->ai().sampling(); }, [&] { return input.snapshot(); },
+                    capture(device, fps, stop, media->ai(), [&] { return input.snapshot(); },
                         [&](ID3D11Texture2D* image, unsigned content, Micros draw, Micros wgc, Micros received,
                             const roi::View& view) {
                         if (media->submit(api, peer, converter.convert(image), content, {draw, wgc, received, view})) {
@@ -166,8 +169,7 @@ public:
     bool poll(std::vector<std::uint8_t>& pixels, unsigned& frames, Micros& firstTime, unsigned& content)
     {
         std::lock_guard lock(mutex);
-        if (error)
-            std::rethrow_exception(error);
+        check_end();
         if (frames == submitted)
             return false;
         frames = submitted;
@@ -185,6 +187,14 @@ public:
     }
 
     std::atomic_bool closed = false;
+
+    // Call under the producer lock or after join. An error observed by poll
+    // must not be reclassified as a late capture failure during teardown.
+    void check_end()
+    {
+        if (error)
+            std::rethrow_exception(std::exchange(error, {}));
+    }
 
     unsigned finish()
     {
@@ -219,6 +229,12 @@ struct Report {
     Micros start = now_us(), connected = 0, first = 0, firstPresent = 0, verified = 0;
     unsigned frames = 0, marker = 0, candidatesIn = 0, candidatesOut = 0;
     FrStatus stats{};
+    bool inputAuthorized = false, inputDragging = false;
+    unsigned inputKeys = 0;
+    std::size_t inputPending = 0;
+    bool aiPending = false, aiPendingAtClose = false, aiSelected = false, aiSelectedAtClose = false, drained = false;
+    std::string_view aiFailure;
+    const char* terminalError = nullptr;
 
     fs::path file(const char* suffix) const
     {
@@ -245,6 +261,8 @@ struct Report {
             stats.vp8 ? "VP8" : stats.h264 ? "H264" : "unknown", bool(stats.dtls), connected / 1e3, first / 1e3, verified / 1e3,
             frames, marker, stats.frames, stats.bytes, h264 ? reads.frames : host ? frames : 0, candidatesIn, candidatesOut,
             bool(stats.channel), bool(stats.control), stats.messages_sent, stats.messages_received);
+        if (reason)
+            out << std::format("\"exit_kind\":\"{}\",", exit_kind(reason));
         if (h264) {
             out << std::format(
                 "\"implementation\":\"{}\",\"profile_level_id\":\"{}\",\"packetization_mode\":{},"
@@ -256,6 +274,14 @@ struct Report {
                 poolDrops, changes, outstanding);
         }
         if (hardware) {
+            if (reason)
+                out << std::format(
+                    "\"input_authorized\":{},\"input_keys\":{},\"input_dragging\":{},\"input_pending\":{},"
+                    "\"ai_pending_at_close\":{},\"ai_pending\":{},\"ai_selected_at_close\":{},\"ai_selected\":{},"
+                    "\"ai_failure\":\"{}\","
+                    "\"drained\":{},",
+                    inputAuthorized, inputKeys, inputDragging, inputPending,
+                    aiPendingAtClose, aiPending, aiSelectedAtClose, aiSelected, aiFailure, drained);
             if (!host)
                 out << "\"first_present_ms\":" << (firstPresent ? std::format("{}", firstPresent / 1e3) : "null") << ',';
             out << std::format(
@@ -296,6 +322,36 @@ public:
             r.frames = source->finish();
         peer.reset(); // Drain native frame references while the texture pool is alive.
         sample_media();
+        if (media) {
+            auto& ai = media->ai();
+            r.aiPendingAtClose = ai.pending();
+            r.aiSelectedAtClose = ai.selected();
+            ai.close();
+            r.aiPending = ai.pending();
+            r.aiSelected = ai.selected();
+            r.aiFailure = ai.failure();
+        }
+        // A late capture error can race a pipe close. Observe the joined
+        // producer and encoder before classifying the final report.
+        try {
+            if (media)
+                media->drain();
+            r.drained = !r.outstanding && !r.aiPending && !r.aiSelected &&
+                        !r.inputAuthorized && !r.inputDragging && !r.inputKeys && !r.inputPending;
+        } catch (...) {
+            r.terminalError = "encoder_drain_failed";
+        }
+        try {
+            if (source)
+                source->check_end();
+        } catch (const RenderFailure& error) {
+            r.terminalError = error.reason;
+        } catch (...) {
+            if (!r.terminalError)
+                r.terminalError = "capture_failed";
+        }
+        if (lost_device())
+            r.terminalError = "device_lost";
     }
 
     const char* run()
@@ -307,16 +363,62 @@ public:
             reason = stream();
         } catch (...) {
             // A broken pipe can unwind the loop without a close message.
-            if (r.hardware)
-                input.close();
+            close_input();
             throw;
         }
-        if (r.hardware)
-            input.close();
+        close_input();
+        if (std::string_view(reason) == "local_close" && sharedSession)
+            notify_close(true);
         return reason;
     }
 
 private:
+    void close_input()
+    {
+        if (!r.hardware)
+            return;
+        input.close();
+        r.inputAuthorized = input.authorized();
+        r.inputDragging = input.dragging();
+        r.inputKeys = input.keys();
+        r.inputPending = input.pending();
+    }
+
+    bool lost_device() const
+    {
+        const Device* gpu = media ? &media->device() : panel.native_device();
+        if (!gpu)
+            return false;
+        const auto hr = gpu->device->GetDeviceRemovedReason();
+        if (SUCCEEDED(hr))
+            return false;
+        startup::failure("session_device_removed", hr, gpu->device.Get());
+        return true;
+    }
+
+    // A named-pipe server can discard an unread stop when it disconnects.
+    // Echo a validated stop and briefly allow the peer to consume it.
+    void notify_close(bool initiate)
+    {
+        try {
+            pipe.send({SignalKind::stop, state.session()});
+            if (!initiate)
+                return;
+            const auto until = now_us() + 250'000;
+            while (now_us() < until) {
+                if (pipe.readable()) {
+                    const auto reply = pipe.receive();
+                    if (reply.kind == SignalKind::stop && reply.session == state.session())
+                        return;
+                } else {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                }
+            }
+        } catch (const PipeClosed&) {
+            // A concurrent close or timeout cannot change local intent.
+        }
+    }
+
     const char* stream()
     {
         while (!pipe.connected()) {
@@ -354,13 +456,27 @@ private:
                 }
             } catch (const std::ios_base::failure&) {
                 return "report_io";
+            } catch (const RenderFailure&) {
+                throw;
+            } catch (const winrt::hresult_error& error) {
+                if (display_device_lost(error.code(), nullptr)) {
+                    startup::failure("codec_initialization", error.code());
+                    return "device_lost";
+                }
+                throw;
             } catch (const std::exception&) {
                 return r.host ? "nvenc_initialization" : r.hardware ? "d3d11va_initialization" : "ffmpeg_initialization";
             }
         }
+        startup::mark("peer_create");
         peer.reset(api.create(r.host, r.h264 ? &callbacks : nullptr));
         if (!peer)
             return "peer_creation";
+        startup::mark("peer_created");
+        if (r.host && startup::test("pre_offer")) {
+            startup::mark("test_pre_offer_close");
+            return "local_close";
+        }
         Micros nextStats = 0;
         VideoProgress progress{start};
         bool readyWritten = false, texturePulled = false;
@@ -369,9 +485,20 @@ private:
                 auto incoming = pipe.receive();
                 if (incoming.kind == SignalKind::candidate)
                     ++r.candidatesIn;
-                for (auto& signal : state.accept(std::move(incoming))) {
-                    if (signal.kind == SignalKind::stop)
+                auto accepted = state.accept(std::move(incoming));
+                sharedSession = true;
+                for (auto& signal : accepted) {
+                    if (signal.kind == SignalKind::stop) {
+                        notify_close(false);
                         return "peer_close";
+                    }
+                    // Lab-only close after both sides know the session but before
+                    // installing the remote SDP can make the transport live.
+                    if (!r.connected && startup::test(r.host ? "negotiation_host" : "negotiation_viewer") &&
+                        signal.kind == (r.host ? SignalKind::answer : SignalKind::offer)) {
+                        startup::mark("test_close_during_negotiation");
+                        return "local_close";
+                    }
                     apply(signal);
                 }
             }
@@ -380,8 +507,11 @@ private:
             FrSignal event;
             FrStatus current{};
             api.poll(peer.get(), &event, &current, now >= nextStats);
-            if (now >= nextStats)
+            if (now >= nextStats) {
+                if (r.hardware && lost_device())
+                    return "device_lost";
                 nextStats = now + 150'000;
+            }
             if (current.error[0]) {
                 r.stats = current;
                 return r.stats.error;
@@ -398,6 +528,7 @@ private:
                 const auto kind = event.kind == FR_OFFER ? SignalKind::offer :
                                   event.kind == FR_ANSWER ? SignalKind::answer : SignalKind::candidate;
                 pipe.send({kind, state.session(), event.text, event.mid, event.line});
+                sharedSession = true;
                 if (kind == SignalKind::candidate)
                     ++r.candidatesOut;
             }
@@ -524,8 +655,6 @@ private:
                 return "video_stalled";
             wake.wait(event.kind == FR_NONE ? 5'000 : 1, frameReady.get());
         }
-        if (state.session())
-            pipe.send({SignalKind::stop, state.session()});
         return "local_close";
     }
 
@@ -611,6 +740,8 @@ private:
     RtcInput input;
     SignalPipe pipe;
     SignalState state;
+    // A Host id is private until the first message crosses this pipe.
+    bool sharedSession = false;
     const FrApi& api;
     winrt::handle frameReady;
     ReceiverTrace trace;
@@ -627,8 +758,20 @@ private:
 
 const wchar_t* describe(std::string_view code)
 {
-    if (code == "peer_close" || code == "peer_disconnected" || code == "signaling_closed")
-        return L"对端已离开，按 Esc 退出后可重新连接";
+    if (code == "peer_close")
+        return L"对端已关闭会话，按 Esc 退出后可重新连接";
+    if (code == "peer_disconnected" || code == "signaling_closed")
+        return L"连接意外中断，控制权限已清除。请退出后重新连接。";
+    if (code == "device_lost")
+        return L"显卡设备失效。请确认桌面恢复后，再重新连接。";
+    if (code == "viewer_initialization" || code == "graphics_error")
+        return L"显示设备初始化或绘制失败。请检查显卡状态。";
+    if (code == "render_target_lost")
+        return L"画面重建失败。请退出后重新连接。";
+    if (code == "capture_failed")
+        return L"采集失败，本次连接已结束。请检查显卡状态。";
+    if (code == "encoder_drain_failed" || code == "cleanup_incomplete")
+        return L"资源清理异常。请检查诊断记录。";
     if (code == "signaling_timeout")
         return L"未找到同名会话，请检查两端的启动参数";
     if (code == "signaling_io_timeout")
@@ -665,6 +808,8 @@ const char* connect(Report& report, RtcPanel& panel, std::wstring_view name)
     try {
         Session session(report, panel, name);
         return session.run();
+    } catch (const RenderFailure& failure) {
+        return failure.reason;
     } catch (const BridgeFailure& failure) {
         return failure.reason;
     } catch (const std::ios_base::failure&) {
@@ -679,7 +824,7 @@ const char* connect(Report& report, RtcPanel& panel, std::wstring_view name)
         const auto gpu = panel.native_device();
         startup::failure("graphics_error", e.code(), gpu ? gpu->device.Get() : nullptr);
         std::fprintf(stderr, "Graphics failure %lx %ls\n", static_cast<long>(e.code()), e.message().c_str());
-        return "graphics_error";
+        return display_device_lost(e.code(), gpu ? gpu->device.Get() : nullptr) ? "device_lost" : "graphics_error";
     } catch (const std::invalid_argument&) {
         return "invalid_name";
     } catch (const std::exception& e) {
@@ -724,25 +869,38 @@ int run_rtc(int argc, wchar_t** argv, RtcReceiverFactory createReceiver, RtcCapt
             startup::open(report.directory, host, entry);
         winrt::check_bool(SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2));
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
-        RtcPanel panel(host, h264, hardware ? report.fps : 0);
-        const char* reason = connect(report, panel, argv[2]);
+        std::optional<RtcPanel> panel;
+        const char* reason;
+        try {
+            panel.emplace(host, h264, hardware ? report.fps : 0);
+            panel->show();
+            reason = connect(report, *panel, argv[2]);
+        } catch (const RenderFailure& failure) {
+            report.drained = true; // Panel setup failed before a session or input queue existed.
+            reason = failure.reason;
+        } catch (const winrt::hresult_error& failure) {
+            report.drained = true;
+            startup::failure("panel_init", failure.code());
+            reason = display_device_lost(failure.code(), nullptr) ? "device_lost" : "graphics_error";
+        }
+        if (report.terminalError)
+            reason = report.terminalError;
+        else if (hardware && report.verified && !report.drained && clean_exit(reason, true, true))
+            reason = "cleanup_incomplete";
         const bool local = std::string_view(reason) == "local_close";
-        const bool closed = local || std::string_view(reason) == "peer_close" ||
-                            std::string_view(reason) == "signaling_closed" ||
-                            std::string_view(reason) == "peer_disconnected";
-        const bool success = (report.verified && closed) || (local && report.directory.empty());
+        const bool success = clean_exit(reason, report.verified != 0, report.directory.empty());
         report.write(reason, success);
         if (!success)
             std::fprintf(stderr, "RTC: %s\n", reason);
-        if (!local) {
+        if (!local && panel) {
             RtcStatus result;
             result.phase = success ? RtcPhase::disconnected : RtcPhase::failed;
             result.reason = describe(reason);
-            panel.update(result);
+            panel->update(result);
             if (report.snapshot)
-                panel.snapshot(report.file("-closed.png"));
+                panel->snapshot(report.file("-closed.png"));
             if (report.directory.empty()) {
-                while (panel.pump())
+                while (panel->pump())
                     MsgWaitForMultipleObjectsEx(0, nullptr, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             }
         }

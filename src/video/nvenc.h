@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,11 @@ struct AccessUnit {
     unsigned slot, average_qp;
     // Same QPC clock as capture. Readiness is observed, not a GPU timestamp.
     Micros copy_us, submit_us, ready_us, output_us;
+};
+
+// Only this initialization error permits one plain-encoder attempt.
+struct QpMapRejected final : std::runtime_error {
+    QpMapRejected() : std::runtime_error("NVENC rejected parameters with QP maps enabled") {}
 };
 
 // Use from the thread that owns the D3D11 immediate context.

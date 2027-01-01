@@ -1,5 +1,5 @@
 # Dot-sourced by lab.ps1. Each run owns a private pipe name and fresh files.
-function New-VideoProcess([string]$File, [string[]]$Arguments, $Launch, [string]$Injection) {
+function New-VideoProcess([string]$File, [string[]]$Arguments, $Launch, [string]$Injection, [string]$Recovery) {
     $p = [Diagnostics.Process]::new()
     $start = $p.StartInfo
     $start.FileName = $File
@@ -8,8 +8,10 @@ function New-VideoProcess([string]$File, [string[]]$Arguments, $Launch, [string]
     $start.CreateNoWindow = $true
     $start.RedirectStandardError = $true
     foreach ($arg in $Arguments) { $start.ArgumentList.Add($arg) }
+    $null = $start.Environment.Remove('FLUXSTREAM_STARTUP_TEST')
+    $null = $start.Environment.Remove('FLUXSTREAM_RECOVERY_TEST')
+    if ($Recovery) { $start.Environment['FLUXSTREAM_RECOVERY_TEST'] = $Recovery }
     if ($Launch) {
-        $null = $start.Environment.Remove('FLUXSTREAM_STARTUP_TEST')
         if ($Injection) { $start.Environment['FLUXSTREAM_STARTUP_TEST'] = $Injection }
         $Launch.launch_us = Get-GpuTimeUs
     }
@@ -20,7 +22,7 @@ function New-VideoProcess([string]$File, [string[]]$Arguments, $Launch, [string]
         throw
     }
     if ($Launch) { $Launch.pid = $p.Id }
-    return @{ process = $p; errors = $p.StandardError.ReadToEndAsync() }
+    return @{ process = $p; pid = $p.Id; killed = $false; errors = $p.StandardError.ReadToEndAsync() }
 }
 
 function Assert-VideoRunning($Sender, $Receiver) {
@@ -52,6 +54,7 @@ function Close-VideoProcess($Child, [switch]$WaitOnly) {
         throw "Could not close $($p.StartInfo.FileName) cleanly"
     }
     if ($p.ExitCode) { throw "$($p.StartInfo.FileName) exited $($p.ExitCode): $($Child.errors.Result)" }
+    $Child.exit_code = $p.ExitCode
     $p.Dispose()
     $Child.process = $null
 }

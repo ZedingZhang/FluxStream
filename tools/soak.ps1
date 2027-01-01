@@ -1,4 +1,29 @@
 # Dot-sourced by lab.ps1. No video, desktop pixels or signaling are recorded.
+# Consume stdout continuously, including during the gaps between process
+# samples. Use receipt QPC, never the time a queued row is later inspected.
+Add-Type -TypeDefinition @'
+using System.Diagnostics;
+using System.IO;
+using System.Threading.Tasks;
+
+public sealed class FluxGpuSampler {
+    public sealed class Sample {
+        public readonly long TimeUs;
+        public readonly string Row;
+        public Sample(string row) {
+            TimeUs = (long)(Stopwatch.GetTimestamp() * (1e6 / Stopwatch.Frequency));
+            Row = row;
+        }
+    }
+    public volatile Sample Latest;
+    public async Task ReadAsync(StreamReader input) {
+        string row;
+        while ((row = await input.ReadLineAsync().ConfigureAwait(false)) != null)
+            Latest = new Sample(row);
+    }
+}
+'@
+
 function Wait-SoakUntil($Sender, $Receiver, [long]$Deadline) {
     while (($remaining = $Deadline - (Get-GpuTimeUs)) -gt 0) {
         Assert-VideoRunning $Sender $Receiver
@@ -15,42 +40,62 @@ function Measure-SoakResources($Sender, $Receiver, [string]$Directory, [int]$Dur
     $smi.StartInfo.CreateNoWindow = $true
     $output = $null
     $started = $false
+    $pump = $null
     try {
         $started = $smi.Start()
         if (!$started) { throw 'Cannot start GPU sampler' }
         $output = [IO.StreamWriter]::new("$Directory/resources.csv", $false, [Text.UTF8Encoding]::new($false))
         $output.AutoFlush = $true
-        $output.WriteLine('second,time_us,host_private_bytes,viewer_private_bytes,host_handles,viewer_handles,gpu_mib,temperature_c,gpu_percent,encoder_percent,decoder_percent')
-        $read = $smi.StandardOutput.ReadLineAsync()
-        if (!$read.Wait(5000)) { throw 'GPU sampler did not start' }
+        $output.WriteLine('second,time_us,gpu_time_us,host_private_bytes,viewer_private_bytes,host_handles,viewer_handles,gpu_mib,temperature_c,gpu_percent,encoder_percent,decoder_percent')
+        $sampler = [FluxGpuSampler]::new()
+        $pump = $sampler.ReadAsync($smi.StandardOutput)
+        $deadline = (Get-GpuTimeUs) + 5000000L
+        while (!$sampler.Latest) {
+            Assert-VideoRunning $Sender $Receiver
+            if ($pump.IsCompleted -or (Get-GpuTimeUs) -ge $deadline) { throw 'GPU sampler did not start' }
+            Start-Sleep -Milliseconds 10
+        }
         $start = Get-GpuTimeUs
         for ($i = 0; $i -lt $Duration; ++$i) {
-            # Use absolute deadlines. Drain to the most recent whole-card sample.
-            Wait-SoakUntil $Sender $Receiver ($start + 1000000L * $i + 250000)
-            $row = $null
-            while ($read.IsCompleted) {
-                $row = $read.Result
-                if (!$row -or $smi.HasExited) { throw "GPU sampler stopped at second $i" }
-                $read = $smi.StandardOutput.ReadLineAsync()
-            }
+            $second = $start + 1000000L * $i
+            $end = $second + 1000000L
+            Wait-SoakUntil $Sender $Receiver ($second + 250000)
+            do {
+                Assert-VideoRunning $Sender $Receiver
+                if ($pump.IsCompleted -or $smi.HasExited) { throw "GPU sampler stopped at second $i" }
+                $sample = $sampler.Latest
+                if ($sample.TimeUs -ge $second) { break }
+                if ((Get-GpuTimeUs) -ge $end) { throw "No new GPU sample at second $i" }
+                Start-Sleep -Milliseconds 10
+            } while ($true)
+            $row = $sample.Row
             if ($row -notmatch '^\s*\d+(,\s*\d+){4}\s*$') { throw "Missing GPU counters at second $i" }
             $now = Get-GpuTimeUs
+            if ($now -ge $end) { throw "Resource measurement missed second $i" }
             $tx, $rx = $Sender.process, $Receiver.process
             $tx.Refresh()
             $rx.Refresh()
-            $values = @($i, $now, $tx.PrivateMemorySize64, $rx.PrivateMemorySize64,
+            $values = @($i, $now, $sample.TimeUs, $tx.PrivateMemorySize64, $rx.PrivateMemorySize64,
                         $tx.HandleCount, $rx.HandleCount, ($row -replace '\s',''))
             $output.WriteLine(($values -join ','))
             if ($i % 60 -eq 0) {
-                Write-Host "Soak $i / $Duration s, private bytes $($values[2]) + $($values[3]), GPU $row"
+                Write-Host "Soak $i / $Duration s, private bytes $($values[3]) + $($values[4]), GPU $row"
             }
         }
         Wait-SoakUntil $Sender $Receiver ($start + $Duration * 1000000L)
         return $start
     } finally {
-        if ($output) { $output.Dispose() }
-        if ($started -and !$smi.HasExited) { $smi.Kill(); $null = $smi.WaitForExit(5000) }
-        $smi.Dispose()
+        try {
+            if ($output) { $output.Dispose() }
+        } finally {
+            try {
+                if ($started -and !$smi.HasExited) {
+                    $smi.Kill()
+                    if (!$smi.WaitForExit(5000)) { throw 'Cannot stop the GPU sampler' }
+                }
+                if ($pump -and !$pump.Wait(5000)) { throw 'GPU sampler pipe did not close' }
+            } finally { $smi.Dispose() }
+        }
     }
 }
 
@@ -88,9 +133,15 @@ function Invoke-SoakSession([string]$Name, [string]$Label, [int]$Duration) {
         }
         $a = Read-RtcReport $dir $local disconnected -GpuFps 60
         $b = Read-RtcReport $dir $peer disconnected -GpuFps 60
-        if ($a.reason -ne 'local_close' -or $b.reason -notin 'peer_close','signaling_closed','peer_disconnected' -or
+        if ($a.reason -ne 'local_close' -or $b.reason -ne 'peer_close' -or
             $a.selected_pair.local_port -ne $b.selected_pair.remote_port -or
             $a.selected_pair.remote_port -ne $b.selected_pair.local_port) { throw "$Label close or selected pair mismatch" }
+        foreach ($role in 'host','viewer') {
+            $trace = @(Import-Csv -LiteralPath "$dir/$role-input.csv")
+            if ($trace.Count -ne 1 -or $trace[0].event -ne 'close' -or $trace[0].epoch -ne '0') {
+                throw "Expected read-only $role throughout $Label"
+            }
+        }
         [ordered]@{
             mode = 'rtc'; ai = 'apply'; fps = 60; seconds = $Duration
             warm_us = $warm; start_us = $start; end_us = $start + $Duration * 1000000L
@@ -98,18 +149,7 @@ function Invoke-SoakSession([string]$Name, [string]$Label, [int]$Duration) {
         } | ConvertTo-Json | Set-Content -LiteralPath "$dir/run.json" -Encoding utf8
         Write-Host "$Label completed, closed $local and observed $($b.reason)"
     } finally {
-        foreach ($child in $receiver, $sender) {
-            if ($child -and $child.process) {
-                # Let the other end flush its own failure report before forced cleanup.
-                $p = $child.process
-                if (!$p.HasExited -and !$p.WaitForExit(3000)) {
-                    $p.Kill()
-                    $null = $p.WaitForExit(5000)
-                }
-                if ($p.HasExited -and $child.errors.Result) { Write-Warning $child.errors.Result }
-                $p.Dispose()
-            }
-        }
+        Complete-GpuTrial $dir $sender $receiver
     }
 }
 
@@ -117,9 +157,9 @@ function Invoke-Soak([string]$Python) {
     & $python -B -X utf8 -c 'import sys; sys.exit(sys.version_info < (3, 10))'
     if ($LASTEXITCODE) { throw 'Set FLUXSTREAM_PYTHON to a Python 3.10+ executable.' }
     $session = [guid]::NewGuid().ToString('N')
-    Invoke-SoakSession $session live $manifest.seconds
+    Invoke-GuardedGpuTrial "$runDir/live" { Invoke-SoakSession $session live $manifest.seconds }
     # A clean reconnect must work even if the same local pipe name is reused.
-    Invoke-SoakSession $session reconnect $manifest.live.reconnect_seconds
+    Invoke-GuardedGpuTrial "$runDir/reconnect" { Invoke-SoakSession $session reconnect $manifest.live.reconnect_seconds }
     & $python -B -X utf8 -m ml.soak $runDir
     if ($LASTEXITCODE) { throw "Soak verification failed. Inspect $runDir" }
     Write-Host "Completed $Minutes minute(s). See $runDir/report.html"

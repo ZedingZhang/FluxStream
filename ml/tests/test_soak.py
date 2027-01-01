@@ -232,3 +232,44 @@ def test_repeated_picture_does_not_reset_freeze_clock(tmp_path):
     stalled, seconds = change_visible(visible[:3]+[duplicate]+visible[11:])
     assert stalled["failed_checks"] == ["live.stall"] and stalled["live"]["not_presented"] == 8
     assert seconds[1]["fps"] == 0 and seconds[1]["capture_p95_ms"] is None
+
+
+def test_gpu_receipt_must_be_in_current_second(tmp_path):
+    sample(tmp_path)
+    manifest = tmp_path/"manifest.json"
+    save(manifest, dict(soak.read(manifest), gpu_sample_clock="receipt_qpc"))
+    path = tmp_path/"live"/"resources.csv"
+    with pytest.raises(ValueError, match="stale GPU sample"):
+        soak.measure(tmp_path)
+    rows = list(soak.live.iter_records(path))
+    for row in rows:
+        row["gpu_time_us"] = row["time_us"] - 250000
+    save(path, rows)
+    result, _ = soak.measure(tmp_path)
+    assert result["passed"] is None and result["failed_checks"] == []
+    for offset in (-1, 250001):
+        rows[1]["gpu_time_us"] = rows[1]["time_us"] - 250000 + offset
+        save(path, rows)
+        with pytest.raises(ValueError, match="stale GPU sample at second 1"):
+            soak.measure(tmp_path)
+
+
+def test_strict_shutdown_rejects_unacknowledged_or_incomplete_reconnect(tmp_path):
+    sample(tmp_path)
+    manifest = tmp_path/"manifest.json"
+    save(manifest, dict(soak.read(manifest), session_report=2))
+    for run in ("live", "reconnect"):
+        for role in ("host", "viewer"):
+            path = tmp_path/run/f"{role}.json"
+            report = soak.read(path)
+            report.update(exit_kind=report["reason"], drained=True, ai_pending_at_close=False, ai_pending=False,
+                          ai_selected=False, input_authorized=False, input_keys=0, input_dragging=False, input_pending=0)
+            save(path, report)
+    result, _ = soak.measure(tmp_path)
+    assert result["failed_checks"] == []
+    report = tmp_path/"reconnect"/"viewer.json"
+    clean = soak.read(report)
+    for field, value in (("input_pending", 1), ("input_dragging", True), ("exit_kind", "unexpected_disconnect")):
+        save(report, dict(clean, **{field: value}))
+        with pytest.raises(ValueError):
+            soak.measure(tmp_path)

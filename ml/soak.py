@@ -28,7 +28,7 @@ def require(row, **values):
             raise ValueError(f"Unexpected {key} in soak evidence")
 
 
-def evidence(folder, run, local):
+def evidence(folder, run, local, version):
     """Check both final reports. Do not copy endpoints or arbitrary run metadata."""
     tx, rx, caps = (read(folder/name) for name in ("host.json", "viewer.json", "nvenc.json"))
     require(caps, h264=True, input_format="NV12", bitrate=BUDGET, fps=FPS, requested_level=42,
@@ -42,6 +42,10 @@ def evidence(folder, run, local):
                 packetization_mode=1, implementation=codec, format=fmt, dtls_srtp=True,
                 channel_open=True, control_ok=True, motion_open=True, messages_sent=1, messages_received=1,
                 to_i420=0, scaled=0, cpu_frame_readbacks=0, cpu_frame_bytes=0, leased=0)
+        if version >= 2 or "exit_kind" in report:
+            require(report, exit_kind="local_close" if local == role else "peer_close")
+            if report["reason"] != report["exit_kind"] or not live.drained(report, version):
+                raise ValueError("Unclean session shutdown")
         if (any(report[k] <= 0 for k in ("frames", "pixel_frame", "ice_in", "ice_out", "rtp_frames",
                                           "rtp_bytes", "codec_frames", "idrs", "markers"))
                 or report["marker_bytes"] != report["markers"]*288*8*4
@@ -214,7 +218,7 @@ def decisions(folder, start, end, seconds, metrics):
     metrics["max_completion_gap_ms"] = max(max_gap, end-last)/1000
 
 
-def measure_session(folder, duration, after=0):
+def measure_session(folder, duration, after=0, *, version=1):
     reconnect = folder.name == "reconnect"
     local = "host" if reconnect else "viewer"
     run = read(folder/"run.json")
@@ -223,7 +227,7 @@ def measure_session(folder, duration, after=0):
     if (any(type(t) is not int for t in (start, end, warm)) or warm < after or warm <= 0
             or end-start != duration*US or (start != warm if reconnect else start-warm < 30*US)):
         raise ValueError("Invalid run window or reconnect order")
-    session, queue, codec_frames, presented = evidence(folder, run, local)
+    session, queue, codec_frames, presented = evidence(folder, run, local, version)
     result = dict(seconds=duration, target_fps=FPS, session=session, queue=queue,
                   transport=transport(folder, start, end))
     seconds = [dict(second=i, capture=[], encoded=0, actual_bps=0, in_use=0, pending=0,
@@ -245,10 +249,13 @@ def measure_session(folder, duration, after=0):
     return result, seconds, start
 
 
-def resources(path, seconds, start):
+def resources(path, seconds, start, *, require_receipt=False):
     memory = {"host": [], "viewer": [], "total": []}
     for bucket, row in zip(seconds, live.iter_records(path), strict=True):
         i = bucket["second"]
+        if require_receipt or "gpu_time_us" in row:
+            if not start + i*US <= row.get("gpu_time_us", -1) <= row["time_us"]:
+                raise ValueError(f"Missing or stale GPU sample at second {i}")
         if (row["second"] != i or (row["time_us"]-start)//US != i
                 or min(row["host_private_bytes"], row["viewer_private_bytes"], row["host_handles"],
                        row["viewer_handles"], row["gpu_mib"]) <= 0 or row["temperature_c"] < 0
@@ -306,9 +313,11 @@ def measure(root):
     driver = manifest["driver"]
     if not isinstance(gpu, str) or not gpu.startswith("NVIDIA ") or manifest["gpu"]["adapter_name"] != gpu:
         raise ValueError("GPU sampler and Host adapter disagree")
-    primary, seconds, start = measure_session(root/"live", duration)
-    resource = resources(root/"live"/"resources.csv", seconds, start)
-    reconnect, _, _ = measure_session(root/"reconnect", 8, start+duration*US)
+    version = manifest.get("session_report", 1)
+    primary, seconds, start = measure_session(root/"live", duration, version=version)
+    resource = resources(root/"live"/"resources.csv", seconds, start,
+                         require_receipt=version >= 3 or manifest.get("gpu_sample_clock") == "receipt_qpc")
+    reconnect, _, _ = measure_session(root/"reconnect", 8, start+duration*US, version=version)
     # Allow only device model and driver syntax in portable artifacts.
     if not re.fullmatch(r"NVIDIA (?:GeForce |Quadro |Tesla )?(?:RTX |GTX |RTX PRO )?[A-Z]?[0-9]{3,4}"
                         r"(?: Ti| SUPER| Laptop GPU| Ada Generation| Blackwell)*", gpu):

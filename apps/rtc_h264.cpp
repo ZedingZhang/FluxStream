@@ -13,19 +13,21 @@ RtcH264::RtcH264(const std::filesystem::path& directory, unsigned fps, bool hard
 {
     gpu_ = create_device();
     startup::device("device_created", gpu_.device.Get());
-    // NvEncoder enables ID3D11Multithread protection before the producer starts.
-    ai_.open(gpu_.device.Get(), options.plan, directory, options.mode);
+    ai_.configure(options.plan, directory, options.mode);
     EncoderConfig config{.width = FR_WIDTH, .height = FR_HEIGHT, .bitrate = bitrate_, .fps = fps_,
                          .qpMap = ai_.qp_map_enabled(), .level = fps_ == 60 ? 42u : 40u};
     try {
         encoder_.emplace(gpu_, config);
-    } catch (...) {
-        if (!config.qpMap)
-            throw;
+    } catch (const QpMapRejected&) {
+        // Do not retry a lost device or an unrelated initialization failure.
+        winrt::check_hresult(gpu_.device->GetDeviceRemovedReason());
         ai_.unsupported();
         config.qpMap = false;
         encoder_.emplace(gpu_, config);
     }
+    // Allocate the optional worker here, off the codec queue. It only
+    // starts loading once NVENC has returned the first ordinary frame.
+    ai_.prepare_loader(gpu_.device.Get(), options.plan);
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width = FR_WIDTH;
     desc.Height = FR_HEIGHT;
@@ -101,8 +103,10 @@ void RtcH264::encode(const FrTexture& frame, const FrEncode& input, FrUnit& resu
     auto unit = encoder_->receive(true);
     if (!unit || unit->frame != frame.frame || unit->bytes.size() > UINT32_MAX)
         throw std::runtime_error("Unexpected NVENC output");
-    if (last_.bytes.empty())
+    if (last_.bytes.empty()) {
         startup::mark("first_encode", {}, unit->output_us);
+        ai_.video_started();
+    }
     last_ = std::move(*unit);
     if (bitstream_.is_open()) {
         // Diagnostic runs only. AUs and the exact signed map given to NVENC

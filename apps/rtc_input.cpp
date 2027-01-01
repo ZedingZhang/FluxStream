@@ -23,6 +23,9 @@ bool send(const FrApi& api, FrPeer* peer, const Input& event)
 
 void RtcInput::open(const std::filesystem::path& directory)
 {
+    close();
+    viewer_.open(now_us());
+    open_ = true;
     if (directory.empty())
         return;
     log_.exceptions(std::ios::badbit | std::ios::failbit);
@@ -67,10 +70,9 @@ bool RtcInput::receive(const Input& event)
         if (action != Action::heartbeat)
             record(name(action), now, event.seq, event.point);
     } else {
-        if (action == Action::grant ? event.epoch <= epoch_ : event.epoch != epoch_)
+        if (!viewer_.authorize(event, now))
             return true;
         epoch_ = event.epoch;
-        viewer_.authorize(action == Action::grant ? epoch_ : 0);
         pending_.clear();
         response_ = latency_ = 0;
         record(name(action), now);
@@ -80,6 +82,8 @@ bool RtcInput::receive(const Input& event)
 
 bool RtcInput::poll(const FrApi& api, FrPeer* peer, RtcStatus& status, unsigned command)
 {
+    if (!open_)
+        return false;
     const auto now = now_us();
     const bool live = status.phase == RtcPhase::live && !status.paused;
     if (host_) {
@@ -143,6 +147,8 @@ bool RtcInput::poll(const FrApi& api, FrPeer* peer, RtcStatus& status, unsigned 
 
 void RtcInput::presented(RtcPanel::Presentation shown)
 {
+    if (!open_)
+        return;
     picture_ = true;
     if (!viewer_.epoch() || shown.response <= response_)
         return;
@@ -158,11 +164,18 @@ void RtcInput::presented(RtcPanel::Presentation shown)
 
 void RtcInput::close()
 {
+    if (!open_)
+        return;
+    open_ = picture_ = false;
     {
         std::lock_guard lock(mutex_);
-        canvas_.revoke();
+        canvas_.close();
     }
-    viewer_.authorize(0);
+    viewer_.close();
+    pending_.clear();
+    epoch_ = response_ = latency_ = 0;
     record("close", now_us());
+    if (log_.is_open())
+        log_.close();
 }
 } // namespace flux

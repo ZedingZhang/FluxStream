@@ -49,9 +49,10 @@ void input()
     REQUIRE(decode_marker(marker)->frame == 15 && !decode_marker(marker ^ 1));
 
     ViewerInput viewer;
+    viewer.open(t);
     viewer.push(Action::down, t, click.point);
     REQUIRE(viewer.take(t).empty());
-    viewer.authorize(7);
+    REQUIRE(viewer.authorize(grant, t));
     viewer.push(Action::down, t, click.point);
     viewer.push(Action::text, t, {}, 'x');
     REQUIRE(viewer.take(t).empty() && !viewer.epoch() && !viewer.dragging());
@@ -66,7 +67,7 @@ void input()
     viewer.push(Action::down, t, {444, 200});
     const auto down = viewer.take(t);
     REQUIRE(down.size() == 1 && down[0].point == Point{444, 200});
-    viewer.authorize(8);
+    REQUIRE(viewer.authorize({Action::grant, 8, 0, 0, t}, t));
     REQUIRE(!viewer.dragging());
     viewer.take(t);
     viewer.wheel(t, {}, 40);
@@ -116,7 +117,8 @@ void focus()
     ViewerInput viewer;
     HostInput host;
     host.grant(7, t);
-    viewer.authorize(7);
+    viewer.open(t);
+    REQUIRE(viewer.authorize({Action::grant, 7, 0, 0, t}, t));
     viewer.set_ready(true, t);
     viewer.push(Action::key_down, t, {}, 16);
     viewer.push(Action::down, t, click.point);
@@ -145,12 +147,67 @@ void focus()
     viewer.clear(t + 5);
     const auto cleared = viewer.take(t + 5);
     REQUIRE(cleared.size() == 1 && cleared[0].action == Action::clear);
-    viewer.authorize(0);
+    REQUIRE(viewer.authorize({Action::revoke, 7, 0, 0, t + 6}, t + 6));
     REQUIRE(viewer.take(t + 2'000'000).empty());
+}
+
+void reconnect()
+{
+    ViewerInput viewer;
+    HostInput host;
+    const Input grant{Action::grant, 1, 0, 0, t};
+    viewer.open(t);
+    viewer.set_ready(true, t);
+    host.grant(1, t);
+    REQUIRE(viewer.authorize(grant, t));
+    viewer.push(Action::key_down, t, {}, 16);
+    viewer.push(Action::down, t, click.point);
+    viewer.push(Action::text, t, {}, 'x');
+    const auto old = viewer.take(t);
+    for (const auto& event : old)
+        REQUIRE(host.apply(event, t));
+    viewer.push(Action::move, t, {10, 20});
+    REQUIRE(viewer.pending() == 1 && viewer.dragging());
+    REQUIRE(host.keys() == 1 && host.view().dragging && host.view().text == L"x");
+
+    viewer.close();
+    host.close();
+    REQUIRE(!viewer.authorized() && !viewer.dragging() && !viewer.pending());
+    REQUIRE(!viewer.authorize(grant, t) && viewer.take(t).empty());
+    REQUIRE(!host.keys() && !host.view().dragging && !host.view().epoch);
+    REQUIRE(!host.view().response && !host.view().clicks && host.view().text.empty());
+
+    // Reopen immediately, while the old input would still be within the lease.
+    viewer.open(t + 1);
+    REQUIRE(!viewer.authorize(grant, t + 1));
+    REQUIRE(!viewer.authorize({Action::grant, 9, 0, 0, t + 2}, t + 1));
+    for (const auto& event : old)
+        REQUIRE(!host.apply(event, t + 1));
+    host.grant(1, t + 2);
+    const Input fresh{Action::grant, 1, 0, 0, t + 2};
+    REQUIRE(viewer.authorize(fresh, t + 2));
+    REQUIRE(!viewer.authorize({Action::revoke, 1, 0, 0, t}, t + 2));
+    REQUIRE(!viewer.authorize({Action::grant, 9, 0, 0, t}, t + 2));
+    for (const auto& event : old)
+        REQUIRE(!host.apply(event, t + 2));
+    viewer.push(Action::down, t + 2, click.point);
+    REQUIRE(!viewer.epoch() && !viewer.pending()); // No live frame in this session yet.
+    viewer.set_ready(true, t + 3);
+    viewer.push(Action::down, t + 3, {501, 502});
+    const auto events = viewer.take(t + 3);
+    REQUIRE(events.size() == 2 && events[0].seq == 1 && events[1].action == Action::heartbeat);
+    for (const auto& event : events)
+        REQUIRE(host.apply(event, t + 3));
+    REQUIRE(host.view().anchor == Point{501, 502} && !host.keys());
+    REQUIRE(viewer.authorize({Action::revoke, 1, 0, 0, t + 4}, t + 4));
+    REQUIRE(!viewer.authorize({Action::grant, 1, 0, 0, t + 5}, t + 5));
+    REQUIRE(!viewer.authorize({Action::grant, 2, 0, 0, t + 5}, t + 1'500'005));
+    REQUIRE(!viewer.authorized() && !viewer.dragging());
 }
 
 void stale_event()
 {
+    reconnect();
     HostInput host;
     host.grant(7, t);
     REQUIRE(!host.apply({Action::down, 6, 1, 1, t}, t));

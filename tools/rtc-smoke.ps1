@@ -1,5 +1,20 @@
 # Dot-sourced by lab.ps1. Use the same process helpers as the W03 scenario.
-function Read-RtcReport([string]$Directory, [string]$Role, [string]$ExpectedState, [switch]$H264, [int]$GpuFps = 0) {
+function Assert-GpuDrained($Report) {
+    $message = "Incomplete GPU or input cleanup on $($Report.role)"
+    foreach ($name in 'drained','ai_pending_at_close','ai_selected_at_close','ai_pending','ai_selected',
+                      'input_authorized','input_dragging') {
+        if (!$Report.psobject.Properties[$name] -or $Report.$name -isnot [bool]) { throw $message }
+        if (!$name.EndsWith('_at_close') -and $Report.$name -ne ($name -eq 'drained')) { throw $message }
+    }
+    foreach ($name in 'leased','input_keys','input_pending') {
+        if (!$Report.psobject.Properties[$name] -or
+            ($Report.$name -isnot [long] -and $Report.$name -isnot [int]) -or $Report.$name -ne 0) {
+            throw $message
+        }
+    }
+}
+
+function Read-RtcReport([string]$Directory, [string]$Role, [string]$ExpectedState, [switch]$H264, [int]$GpuFps = 0, [switch]$WithInput) {
     $raw = Get-Content -LiteralPath "$Directory/$Role.json" -Raw
     if ($raw -match 'a=(ice-|candidate:|fingerprint:)|v=0|candidate:|ice-pwd|ice-ufrag|password') {
         throw 'Sensitive signaling text in RTC report'
@@ -16,10 +31,17 @@ function Read-RtcReport([string]$Directory, [string]$Role, [string]$ExpectedStat
         $result.height -ne $height -or $result.target_fps -ne $fps -or $result.frames -lt 1 -or
         ((!$H264 -or $Role -eq 'viewer' -or $GpuFps) -and $result.pixel_frame -lt 1) -or $result.rtp_frames -lt 1 -or $result.rtp_bytes -lt 1 -or
         $result.ice_in -lt 1 -or $result.ice_out -lt 1 -or !$result.channel_open -or !$result.control_ok -or
-        $result.messages_sent -ne $sent -or $result.messages_received -ne $received -or
+        ($WithInput -and ($result.messages_sent -lt 2 -or $result.messages_received -lt 2)) -or
+        (!$WithInput -and ($result.messages_sent -ne $sent -or $result.messages_received -ne $received)) -or
         $result.connected_ms -le 0 -or $result.first_frame_ms -le 0 -or
         $result.first_frame_ms -gt $result.verified_ms -or $result.connected_ms -gt $result.verified_ms) {
         throw "Incomplete $Role RTC evidence in $Directory"
+    }
+    if ($ExpectedState -eq 'disconnected') {
+        if ($result.reason -notin 'local_close','peer_close' -or $result.exit_kind -ne $result.reason) {
+            throw "Unexpected $Role disconnect in $Directory"
+        }
+        if ($GpuFps) { Assert-GpuDrained $result }
     }
     if ($H264) {
         $implementation = if ($Role -eq 'host') { 'NVENC' } elseif ($GpuFps) { 'D3D11VA' } else { 'FFmpeg software' }
@@ -86,7 +108,7 @@ function Invoke-RtcTrial([int]$Index) {
         foreach ($report in $tx, $rx) {
             if ($report.role -eq $closed) {
                 if ($report.reason -ne 'local_close') { throw "Unexpected local exit in trial $Index" }
-            } elseif ($report.reason -notin 'peer_close','signaling_closed','peer_disconnected') {
+            } elseif ($report.reason -ne 'peer_close') {
                 throw "Missing peer disconnect in trial $Index"
             }
         }
@@ -140,7 +162,8 @@ function Test-RtcFailure([string]$Label, [string]$Expected, [int]$HeaderBytes) {
             throw "Expected a bounded error exit during $Label"
         }
         $result = Get-Content "$dir/viewer.json" -Raw | ConvertFrom-Json
-        if ($result.state -ne 'failed' -or $result.reason -ne $Expected -or
+        $kind = if ($Expected.EndsWith('_timeout')) { 'timeout' } else { 'error' }
+        if ($result.state -ne 'failed' -or $result.reason -ne $Expected -or $result.exit_kind -ne $kind -or
             $result.frames -or $result.selected_pair -or (Test-Path "$dir/viewer.ready")) {
             throw "Incorrect RTC diagnostic during $Label"
         }

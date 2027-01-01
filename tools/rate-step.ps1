@@ -23,7 +23,7 @@ function Test-RateTimeline($Tx, $Rx) {
         $caps.input_format -ne 'NV12' -or $caps.bitrate -ne 8000000 -or !$Tx.set_rates_calls -or
         $Tx.reconfigurations -lt 2 -or $Tx.selected_pair.local_port -ne $Rx.selected_pair.remote_port -or
         $Tx.selected_pair.remote_port -ne $Rx.selected_pair.local_port -or
-        $Tx.reason -notin 'peer_close','signaling_closed','peer_disconnected' -or $Rx.reason -ne 'local_close') {
+        $Tx.reason -ne 'peer_close' -or $Rx.reason -ne 'local_close') {
         throw 'Missing NVENC, rate callbacks, matched ICE ports or clean exit'
     }
 
