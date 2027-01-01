@@ -19,7 +19,7 @@ public:
     ~Stream();
 
     void open(ID3D11Device* device, const std::filesystem::path& plan,
-              const std::filesystem::path& directory, bool test);
+              const std::filesystem::path& directory, Mode mode);
     bool qp_map_enabled() const { return mapped_; }
     bool sampling() const { return monitor_ && !(revision_.load() & 1); }
     void unsupported();
@@ -42,7 +42,8 @@ private:
     std::atomic<Status> status_{Status::absent};
     std::atomic_uint revision_{};
     std::string_view failure_;
-    bool mapped_ = false, test_ = false;
+    bool mapped_ = false;
+    Mode mode_ = Mode::apply;
     Micros first_ = 0;
     std::ofstream log_;
 };

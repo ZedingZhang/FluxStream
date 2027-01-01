@@ -41,7 +41,7 @@ const FrApi& bridge()
         LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!library)
         throw BridgeFailure{"rtc_bridge_unavailable"};
-    const auto entry = std::bit_cast<FrEntry>(GetProcAddress(library, "flux_rtc_v4"));
+    const auto entry = std::bit_cast<FrEntry>(GetProcAddress(library, "flux_rtc_v5"));
     if (!entry)
         throw BridgeFailure{"rtc_bridge_version"};
     return *entry();
@@ -193,7 +193,7 @@ struct Report {
     bool hardware;
     unsigned fps;
     fs::path plan;
-    bool aiTest;
+    roi::Mode aiMode;
     ReadTotals reads{};
     unsigned presented = 0, stale = 0;
     unsigned poolDrops = 0, changes = 0, outstanding = 0;
@@ -311,17 +311,17 @@ private:
         FrH264 callbacks{};
         if (r.h264) {
             try {
+                if (r.hardware && !r.directory.empty())
+                    trace.open(r.directory, r.host);
                 if (r.host) {
                     media.emplace(r.directory, r.fps, r.hardware,
-                                  RtcH264::AiOptions{r.plan, r.aiTest, r.snapshot || r.aiTest});
+                                  RtcH264::AiOptions{r.plan, r.aiMode, r.snapshot || r.aiMode == roi::Mode::test});
                     callbacks = media->callbacks();
                 } else {
                     if (r.hardware) {
                         frameReady.attach(CreateEventW(nullptr, FALSE, FALSE, nullptr));
                         if (!frameReady)
                             winrt::throw_last_error();
-                        if (!r.directory.empty())
-                            trace.open(r.directory);
                     }
                     receiver = r.createReceiver(panel.native_device(), r.fps, frameReady.get());
                     callbacks = receiver->callbacks();
@@ -436,8 +436,8 @@ private:
             if (r.hardware && !input.poll(api, peer.get(), status, command))
                 return "input_protocol";
             panel.update(status);
+            trace.stats(now, current);
             if (r.hardware && !r.host) {
-                trace.stats(now, current);
                 if (live && native.texture && !status.paused) {
                     const auto shown = panel.present_native(static_cast<ID3D11Texture2D*>(native.texture));
                     r.stale += shown.stale;
@@ -659,23 +659,26 @@ int run_rtc(int argc, wchar_t** argv, RtcReceiverFactory createReceiver, RtcCapt
     const bool h264 = hardware || std::wstring_view(argv[1]) == L"--rtc-h264";
     const int dirIndex = hardware ? 4 : 3;
     const std::wstring_view rate = hardware && argc >= 4 ? argv[3] : L"30";
-    const bool aiTest = argc > dirIndex && std::wstring_view(argv[argc - 1]) == L"--ai-test";
-    if (aiTest)
+    const std::wstring_view last = argc > dirIndex ? argv[argc - 1] : L"";
+    const auto aiMode = last == L"--ai-test" ? roi::Mode::test :
+                        last == L"--observe" ? roi::Mode::observe :
+                        last == L"--half-rate" ? roi::Mode::half_rate : roi::Mode::apply;
+    if (aiMode != roi::Mode::apply)
         --argc;
     const bool ai = argc >= dirIndex + 2 && std::wstring_view(argv[argc - 2]) == L"--ai";
     const wchar_t* plan = ai ? argv[argc - 1] : L"";
     if (ai)
         argc -= 2;
-    if ((ai && (!host || !hardware || !*plan)) || (aiTest && (!ai || argc <= dirIndex)) ||
+    if ((ai && (!host || !hardware || !*plan)) || (aiMode != roi::Mode::apply && (!ai || argc <= dirIndex)) ||
         (argc > dirIndex && std::wstring_view(argv[dirIndex]).starts_with(L"--")) ||
         argc < dirIndex || argc > dirIndex + 2 || (rate != L"30" && rate != L"60") ||
         (argc == dirIndex + 2 && std::wstring_view(argv[dirIndex + 1]) != L"--snapshot")) {
-        std::puts("Host|Viewer --rtc[-h264] NAME [DIRECTORY [--snapshot]] | --rtc-gpu NAME 30|60 [DIRECTORY [--snapshot]] [Host: --ai PLAN [--ai-test]]");
+        std::puts("Host|Viewer --rtc[-h264] NAME [DIRECTORY [--snapshot]] | --rtc-gpu NAME 30|60 [DIRECTORY [--snapshot]] [Host: --ai PLAN [--ai-test|--observe|--half-rate]]");
         return 2;
     }
     try {
         Report report{host, argc > dirIndex ? argv[dirIndex] : L"", argc == dirIndex + 2, h264,
-                      createReceiver, hardware ? capture : nullptr, hardware, rate == L"60" ? 60u : 30u, plan, aiTest};
+                      createReceiver, hardware ? capture : nullptr, hardware, rate == L"60" ? 60u : 30u, plan, aiMode};
         if (argc > dirIndex && !fs::is_directory(report.directory))
             throw std::invalid_argument("Missing output directory");
         winrt::check_bool(SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2));

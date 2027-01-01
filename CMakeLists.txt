@@ -40,6 +40,11 @@ if(WIN32)
     include(cmake/FFmpeg.cmake)
     include(cmake/WebRTC.cmake)
     include(cmake/TensorRT.cmake)
+    if(FLUXSTREAM_RTC AND FLUXSTREAM_TENSORRT)
+        add_executable(quality_replay apps/host/quality_replay.cpp)
+        target_link_libraries(quality_replay PRIVATE flux_session)
+        add_dependencies(quality_replay rtc_bridge flux_ai)
+    endif()
     target_sources(Viewer PRIVATE apps/viewer/rtc_receiver.cpp)
     target_include_directories(Viewer PRIVATE rtc_bridge)
     target_link_libraries(Viewer PRIVATE flux_decoder)
@@ -49,6 +54,7 @@ if(WIN32)
         apps/host/rtc_capture.cpp
         apps/host/qp_lab.cpp
         apps/host/quality_lab.cpp
+        apps/host/path_lab.cpp
         apps/host/lab.cpp
         src/capture/window_capture.cpp)
     target_include_directories(Host PRIVATE "${nv_dir}")

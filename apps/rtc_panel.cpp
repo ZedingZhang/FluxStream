@@ -383,6 +383,7 @@ struct RtcPanel::Impl {
             text(margin, w, cy - 69, gpuFps ? L"WGC  →  NV12  →  NVENC  →  WebRTC" : L"D3D11  →  NV12  →  NVENC  →  WebRTC", value, muted);
             if (status.ai != roi::Status::absent) {
                 const auto note = status.ai == roi::Status::on ? L"F7   文字增强 · 已启用" :
+                                  status.ai == roi::Status::observing ? L"F7   文字增强 · 仅推理" :
                                   status.ai == roi::Status::off ? L"F7   文字增强 · 已关" :
                                   status.ai == roi::Status::fallback ? L"F7   文字增强 · 回退" : L"F7   文字增强 · 等待";
                 text(margin, w - margin, cy - 69, note, value, status.ai == roi::Status::on ? mint :

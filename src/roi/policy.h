@@ -15,7 +15,8 @@ constexpr unsigned budget = 1200;
 constexpr int delta = -5;
 constexpr float threshold = 0.90f;
 constexpr Micros interval = 100'000, lifetime = 150'000;
-enum class Status { absent, loading, on, off, fallback };
+enum class Status { absent, loading, on, off, fallback, observing };
+enum class Mode { apply, observe, test, half_rate };
 using Map = std::array<std::int8_t, blocks>;
 
 struct View {
@@ -57,7 +58,8 @@ class Policy {
 public:
     bool pending() const { return pending_.has_value(); }
 
-    Decision step(const Frame& frame, Micros now, bool done, std::string_view bypass = {})
+    Decision step(const Frame& frame, Micros now, bool done, std::string_view bypass = {},
+                  Micros cadence = interval)
     {
         if (frame.w != width || frame.h != height)
             bypass = "size";
@@ -105,7 +107,7 @@ public:
         }
         if (!pending_ && now >= next_ && now - frame.sampled <= lifetime) {
             pending_ = frame;
-            next_ = now + interval;
+            next_ = now + cadence;
             result.start = true;
         }
         return result;

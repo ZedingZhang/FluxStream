@@ -18,7 +18,8 @@ class RtcH264 {
 public:
     struct AiOptions {
         std::filesystem::path plan;
-        bool test, record;
+        roi::Mode mode;
+        bool record;
     };
     RtcH264(const std::filesystem::path& directory, unsigned fps, bool hardware, const AiOptions& options);
     struct CaptureTime { Micros draw = 0, wgc = 0, capture = 0; roi::View view; };

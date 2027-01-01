@@ -17,6 +17,12 @@ Frame sample(unsigned id, flux::Micros time)
 int age()
 {
     Policy p;
+    Policy slow;
+    CHECK(slow.step(sample(1, 0), 0, false, {}, 2 * interval).start);
+    CHECK(slow.step(sample(2, interval), interval, true, {}, 2 * interval).accepted);
+    auto gap = slow.step(sample(3, lifetime + 1), lifetime + 1, false, {}, 2 * interval);
+    CHECK(!gap.start && gap.reason == "expired");
+    CHECK(slow.step(sample(4, 2 * interval), 2 * interval, false, {}, 2 * interval).start);
     auto first = p.step(sample(1, 100), 200, false);
     CHECK(first.start && !first.source && !first.accepted && p.pending());
     auto next = p.step(sample(2, 2000), 3000, true);

@@ -112,3 +112,7 @@ pwsh -NoProfile -File tools/setup-quality.ps1
 查看 `tune/selection.json` 中的阈值、面积上限和 ΔQP。`attempts.csv` 保留试编字节统计，`scores.csv` 与 `categories.csv` 保留总分和分场景指标。`blocks.csv` 逐帧给出文字像素总数、各预算实际选块数及覆盖的文字像素数，剔除 `frames.csv` 中的预热段（`epoch=0`）后再汇总。码率超差、原图 OCR 不可靠、校验失败或无可接受方案都会以非零状态退出。原始 NV12 和二值掩码只用于试编，退出后保留哈希与压缩视频。
 
 打开 `tune/crops.png` 按原尺寸比较同一行在不同编码方法下的表现。`tune/crops.json` 记录对应的真值、行识别结果和裁剪坐标。`tune/coverage.csv` 按帧平均统计模型与 Sobel 的字形覆盖率。Sobel 逐帧使用模型选出的块数，再独立按边缘密度排名。`tune/symbols.csv` 单列含标点的小字号行及其 OCR 计分。详见[第 9 周报告](../docs/week-09.md)。请勿使用独立测试组调参。
+
+## 冻结测试集与端到端评测
+
+第 11 周采用 `text-roi-v1` 的原始权重与选区参数，检查 [W09 测试清单](../presets/text-roi-test.csv)、字体、导出引擎和识别器的哈希。完整入口为 `pwsh -File tools/lab.ps1 -Case quality-final`，默认按环境变量 `FLUXSTREAM_PYTHON`、`.venv`、`out/tools/ml/venv` 的顺序选择解释器。运行后保留画质测试的中间码流和评分记录。已生成完整数据时可用 `& $py -m ml.final_report runs/<run_id>` 重新生成离线 HTML。[实验步骤与边界](../docs/week-11.md)说明不同组的输入、输出及比较条件。

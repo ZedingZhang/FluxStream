@@ -8,9 +8,7 @@
 namespace flux {
 namespace {
 namespace fs = std::filesystem;
-constexpr unsigned width = 1920, height = 1080;
-constexpr unsigned frameBytes = width * height * 3 / 2;
-constexpr unsigned blocks = ((width + 15) / 16) * ((height + 15) / 16);
+constexpr unsigned blocks = 120 * 68; // QP maps are always 1080p.
 
 std::ifstream open_input(const fs::path& path, std::uint64_t expected)
 {
@@ -23,8 +21,14 @@ std::ifstream open_input(const fs::path& path, std::uint64_t expected)
 }
 } // namespace
 
-void quality_encode(const fs::path& directory, std::wstring_view mode, unsigned bitrate, unsigned frames)
+void quality_encode(const fs::path& directory, std::wstring_view mode, unsigned bitrate,
+                    unsigned frames, unsigned fps, unsigned height)
 {
+    if (!(fps == 30 && height == 1080) &&
+        !(mode == L"plain" && fps == 60 && (height == 720 || height == 1080)))
+        throw std::invalid_argument("Expected 1080p30 or plain 720p60/1080p60");
+    const unsigned width = height == 720 ? 1280 : 1920;
+    const unsigned frameBytes = width * height * 3 / 2;
     const bool mapped = mode == L"sobel" || mode == L"oracle" || mode == L"roi";
     if (!mapped && mode != L"plain" && mode != L"aq")
         throw std::invalid_argument("Expected plain, aq, sobel, oracle or roi");
@@ -62,7 +66,7 @@ void quality_encode(const fs::path& directory, std::wstring_view mode, unsigned 
     desc.SampleDesc.Count = desc.MipLevels = desc.ArraySize = 1;
     Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
     winrt::check_hresult(gpu.device->CreateTexture2D(&desc, nullptr, &texture));
-    const EncoderConfig config{.width = width, .height = height, .bitrate = bitrate, .fps = 30,
+    const EncoderConfig config{.width = width, .height = height, .bitrate = bitrate, .fps = fps,
                                .qpMap = mapped, .spatialAq = mode == L"aq"};
     EncodedStream stream(gpu, trial / "video", config, desc.Format);
     std::vector<char> pixels(frameBytes);

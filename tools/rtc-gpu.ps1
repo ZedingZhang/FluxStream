@@ -181,7 +181,7 @@ function Measure-GpuBuffer([string]$Dir, $Run) {
     }
 }
 
-function Get-GpuTimeline($Sent, $Shown, [bool]$Rtc) {
+function Get-GpuTimeline($Sent, $Shown, [bool]$Rtc, [int[]]$Budgets = @(8000000)) {
     # Enforce the same missing-column checks during standalone replays as in lab.ps1.
     Set-StrictMode -Version Latest
     # One session per directory and a fixed epoch. Join the WGC and decoded
@@ -191,7 +191,7 @@ function Get-GpuTimeline($Sent, $Shown, [bool]$Rtc) {
     foreach ($s in $Sent) {
         if ($Rtc) {
             $content, $source, $media, $output = $s.frame, $s.draw_us, $s.source_us, $s.output_us
-            if ($s.budget_bps -ne 8000000 -or !$s.target_bps -or $s.target_bps -gt $s.budget_bps) {
+            if ($s.budget_bps -notin $Budgets -or !$s.target_bps -or $s.target_bps -gt $s.budget_bps) {
                 throw "Unexpected WebRTC rate at $content"
             }
         } else {
@@ -333,7 +333,7 @@ function Measure-GpuWindow($Run, $Timeline, $Sent) {
     $result
 }
 
-function Test-GpuTrial([string]$Dir, [string]$Mode, [int]$Fps) {
+function Test-GpuTrial([string]$Dir, [string]$Mode, [int]$Fps, [int[]]$Budgets = @(8000000)) {
     Set-StrictMode -Version Latest
     $run = Get-Content -LiteralPath "$Dir/run.json" -Raw | ConvertFrom-Json
     if ($run.mode -ne $Mode -or $run.fps -ne $Fps -or $run.seconds -lt 15 -or $run.seconds -gt 600 -or
@@ -368,7 +368,7 @@ function Test-GpuTrial([string]$Dir, [string]$Mode, [int]$Fps) {
         $rx.cpu_frame_readbacks -ne 0 -or $rx.cpu_frame_bytes -ne 0 -or $rx.format -ne 'AV_PIX_FMT_D3D11' -or
         $rx.marker_bytes -ne $rx.markers * 288 * 8 * 4 -or $rx.markers -lt $rx.presented -or
         !$shown.Count -or $shown.Count -ne $rx.presented) { throw "Hardware, marker or readback check failed in $Dir" }
-    $timeline = @(Get-GpuTimeline $sent $shown $rtc)
+    $timeline = @(Get-GpuTimeline $sent $shown $rtc $Budgets)
     $timeline | Export-Csv -LiteralPath "$Dir/timeline.csv" -UseQuotes AsNeeded -Encoding utf8
     $metrics = Measure-GpuWindow $run $timeline $sent
     $metrics.gpu_engines = Measure-EngineLoad $Dir $run

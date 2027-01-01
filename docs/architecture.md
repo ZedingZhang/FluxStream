@@ -185,6 +185,8 @@ Host 将最近一次点击、滚轮或键入的序号和授权代次低 8 位画
 
 [W10 实现](../src/roi)由 Host 按需加载。`--ai` 指定可信的本机引擎，`F7` 切换，Viewer 不依赖 CUDA。实测与构建入口见[实时推理记录](week-10.md)。
 
+[第 11 周对照](week-11.md)在独立文档上分开测量逐帧推理、模拟复用和真实回放。`quality_replay` 仅在启用 RTC 和 TensorRT 的测试构建中使用，以预生成的文档替换 WGC，保留真实编码、WebRTC 传输和 Viewer 硬解。按实际呈现的像素帧号取交集，再对相应的 H.264 码流离线评分。普通 Host 仍通过 WGC 测量视频延迟。
+
 1. 通过 [CUDA 与 D3D11 互操作接口](https://docs.nvidia.com/cuda/cuda-runtime-api/cuda_runtime_api/group__CUDART__D3D11.html) 确认同一适配器。AI 只读取独立的 R8_UNORM 亮度纹理，启动时注册两块资源，不逐帧注册，不直接注册 NV12 解码面。
 2. D3D11 先缩小并写入取样纹理。CUDA 在非默认流上 map，按 cudaArray 读取，用 kernel 形成连续 FP16 输入，尽早 unmap。映射与解除映射涉及[跨 API 同步](https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__INTEROP.html)，需记录等待时间。独立纹理避免编码与推理争用同一资源。
 3. 固定形状、预分配输入输出、提前预热，调用 [TensorRT enqueueV3](https://docs.nvidia.com/deeplearning/tensorrt/latest/inference-library/c-api-docs.html)。GPU 做阈值与限额筛选，将 8,160 字节图异步拷回固定页内存。完成事件就绪后发布不可变结果，包含帧号、采样时间、尺寸和布局代次。

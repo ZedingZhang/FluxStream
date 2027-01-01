@@ -12,25 +12,27 @@ namespace flux {
 // joins the two QPC timelines even when the sender remaps RTP timestamps.
 class ReceiverTrace {
 public:
-    void open(const std::filesystem::path& directory)
+    void open(const std::filesystem::path& directory, bool host)
     {
-        frames_.exceptions(std::ios::failbit | std::ios::badbit);
-        frames_.open(directory / "viewer.csv");
-        frames_ << "pixel_frame,pixel_epoch,rtp,received_us,decoded_us,converted_us,sink_us,pull_us,"
-                   "draw_us,present_us,returned_us,slice,array_size,pixel_response\n";
+        if (!host) {
+            frames_.exceptions(std::ios::failbit | std::ios::badbit);
+            frames_.open(directory / "viewer.csv");
+            frames_ << "pixel_frame,pixel_epoch,rtp,received_us,decoded_us,converted_us,sink_us,pull_us,"
+                       "draw_us,present_us,returned_us,slice,array_size,pixel_response\n";
+        }
         stats_.exceptions(std::ios::failbit | std::ios::badbit);
-        stats_.open(directory / "stats.csv");
+        stats_.open(directory / (host ? "host-stats.csv" : "stats.csv"));
         stats_ << "time_us,jitter_buffer_delay_us,jitter_emitted,processing_delay_us,frames_dropped,"
-                  "rtt_us,packets_lost,retransmitted_packets\n";
+                  "rtt_us,packets_lost,retransmitted_packets,bytes,header_bytes,retransmitted_bytes,nack_count,pli_count\n";
     }
 
     void stats(Micros now, const FrStatus& s)
     {
         if (!stats_.is_open() || now < next_ || s.connection != FR_CONNECTED)
             return;
-        stats_ << std::format("{},{},{},{},{},{},{},{}\n", now, s.jitter_buffer_delay_us,
+        stats_ << std::format("{},{},{},{},{},{},{},{},{},{},{},{},{}\n", now, s.jitter_buffer_delay_us,
             s.jitter_emitted, s.processing_delay_us, s.frames_dropped, s.rtt_us, s.packets_lost,
-            s.retransmitted_packets);
+            s.retransmitted_packets, s.bytes, s.header_bytes, s.retransmitted_bytes, s.nack_count, s.pli_count);
         next_ = now + 1'000'000;
     }
 

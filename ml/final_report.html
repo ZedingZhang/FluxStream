@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>FluxStream · 第 11 周桌面视频评测</title>
+<style>
+:root{--ink:#162a39;--soft:#516675;--line:#dbe4e7;--bg:#f2f6f7;--green:#00766c;--red:#ad442c;--blue:#315ec2}
+*{box-sizing:border-box}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.65 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main,header>div,footer{width:min(1190px,93%);margin:auto}
+header{background:#122c3a;color:white}
+header>div,.brand,nav,.line,.tags,fieldset{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header>div,.line{justify-content:space-between}
+header>div{padding:18px 0}
+.brand{font-size:20px;font-weight:650;letter-spacing:-.6px}
+nav{gap:23px}
+a{color:inherit;text-decoration:none}
+nav a{color:#d2e4e8;font-size:14px}
+a:hover,summary:hover{color:var(--green)}
+nav a:hover{color:#87ecda}
+h1,h2,h3,p,figure{margin:0}
+h1{text-wrap:balance;font-size:clamp(23px,3.2vw,40px);line-height:1.35;letter-spacing:-1px}
+h2{font-size:24px;line-height:1.4}
+h3{font-size:17px}
+p,figcaption{color:var(--soft)}
+.lead{padding:35px 0 25px}
+.lead p{margin-top:8px;max-width:86ch}
+.kicker,h2 i{font:600 13px/1.2 Consolas,monospace;letter-spacing:.06em;color:var(--green)}
+.kicker{margin:0 0 11px;display:block}
+h2 i{margin-right:10px}
+.tags{gap:6px;margin-top:14px}
+.tags span,.pill{background:#e4ebee;color:#435c6b;border-radius:5px;padding:3px 8px;font-size:12px;white-space:nowrap}
+.pass{color:#066459;background:#def5ed}
+.fail{color:var(--red);background:#ffede5}
+.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:white;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.metrics>div{padding:20px 22px;border-right:1px solid var(--line)}
+.metrics>div:last-child{border:0}
+.metrics b{display:block;font-size:32px;line-height:1.35;font-weight:640;letter-spacing:-1px;margin:8px 0 6px}
+.metrics b small{font-size:17px;letter-spacing:0;font-weight:480}
+.metrics p,.metrics .line{font-size:13px}
+section{margin:20px 0;background:white;border:1px solid var(--line);border-radius:14px;padding:26px 30px}
+section>p,.small,.note{margin-top:9px;font-size:14px}
+.note{padding:13px 16px;color:#245451;background:#eff8f6;border-left:3px solid #31a390}
+.note.warn{background:#fff3e8;border-color:#dc8355;color:#884326}
+section h3{margin:22px 0 5px}
+section h3:first-child{margin-top:0}
+.cols{display:grid;grid-template-columns:minmax(0,.95fr) minmax(0,1.05fr);gap:28px;margin-top:24px}
+fieldset{border:0;margin:0;padding:3px;border-radius:8px;background:#edf2f4;gap:1px}
+button{font:600 13px/1.5 'Segoe UI','Microsoft YaHei',sans-serif;border:none;cursor:pointer;background:transparent;color:var(--soft);padding:7px 13px;border-radius:6px}
+button[aria-pressed=true]{color:white;background:#183e4e}
+button:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #229a8c;outline-offset:2px}
+.wrap{overflow:auto;max-width:100%;margin-top:12px}
+table{border-collapse:collapse;font-size:13px;white-space:nowrap;width:100%}
+th,td{text-align:right;padding:9px 10px;border-bottom:1px solid #e7ecef}
+th{color:var(--soft);font-weight:550;background:#f4f7f8}
+td:first-child,th:first-child{text-align:left}
+tbody tr:hover{background:#f1f7fa}
+tr.hi{background:#eff9f6;color:#006358;font-weight:600}
+td.bad{color:var(--red);font-weight:650}
+td.good{color:var(--green);font-weight:650}
+.scrolltext td{text-align:left;white-space:pre-wrap;min-width:185px;vertical-align:top;overflow-wrap:anywhere}
+.scrolltext td:first-child{min-width:60px}
+figure svg{width:100%;display:block;overflow:visible}
+svg text{font:13px "Segoe UI","Microsoft YaHei",sans-serif;fill:var(--soft)}
+.legend{display:flex;gap:5px 16px;flex-wrap:wrap;font-size:12px;color:var(--soft);margin:10px 0 4px}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:var(--swatch)}
+figcaption{font-size:13px;margin-top:6px}
+details{border-top:1px solid var(--line);margin-top:18px;padding-top:14px}
+summary{cursor:pointer;color:#234753;font-weight:600}
+.plot{margin-top:20px}
+.plot>div{min-width:630px}
+#examples img{display:block;max-width:100%;height:auto;cursor:zoom-in}
+#examples img.zoom{max-width:none;cursor:zoom-out}
+pre{background:#102c3c;color:#d8f7ef;padding:15px;border-radius:8px;overflow:auto;font-size:13px}
+footer{padding:10px 0 40px;font-size:13px;color:var(--soft)}
+.hash{font-family:Consolas,monospace;overflow-wrap:anywhere;font-size:13px}
+@media(max-width:960px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.metrics>div:nth-child(2n){border-right:0}.metrics>div:nth-child(-n+2){border-bottom:1px solid var(--line)}.cols{grid-template-columns:minmax(0,1fr);gap:18px}section{padding:22px}.metrics b{font-size:28px}}
+@media(max-width:580px){header>div{padding:13px 0;gap:7px}nav{width:100%;gap:6px;justify-content:space-between}nav a{font-size:13px}.lead{padding:23px 0 17px}.metrics>div{padding:14px 12px}.metrics .line{gap:5px;align-items:start;flex-direction:column}.metrics b{font-size:24px}.metrics b small{font-size:14px}.metrics p{font-size:12px}section{padding:18px 14px;margin:14px 0}h2{font-size:21px}button{padding:6px 10px}svg text{font-size:16px}td,th{padding:8px}.tags span{font-size:11px}}
+@media print{header{background:white;color:var(--ink)}nav,button[aria-pressed=false]{display:none}.wrap{overflow:visible}section{break-inside:auto}table{font-size:10px}td,th{padding:5px}.cols{display:block}figure{break-inside:avoid}body{background:white}}
+</style>
+<header><div>
+<a class="brand" href="#"><svg width="35" height="30" viewBox="0 0 35 30" aria-hidden="true"><path fill="#71e4cf" d="M10 2h25l-5 6H5zm-5 10h22l-5 6H0zM5 22h11l-5 6H0z"/></svg>FluxStream</a>
+<nav><a href="#quality">文字画质</a><a href="#latency">实时延迟</a><a href="#steps">预算切换</a><a href="#paths">GPU 路径</a><a href="#examples">同帧样例</a><a href="#method">复现</a></nav>
+</div></header>
+<main>
+<div class="lead"><span class="kicker">W11 &nbsp; / &nbsp; LOCAL WEBRTC &nbsp; + &nbsp; NVENC H.264</span>
+<h1>低码率桌面，文字读对了多少？</h1>
+<p id="intro"></p><div id="tags" class="tags"></div></div>
+<div class="metrics" id="summary"></div>
+<div id="ceiling"></div>
+<section id="quality"><div class="line"><h2><i>01</i>相同画面下的文字错误率</h2><fieldset id="rates" aria-label="选择画质预算"></fieldset></div>
+<p>冻结测试集含 300 张静态桌面和 4 段滚动视频。每轮抽取静图 300 帧与滚动 80 帧，共 3,040 行。按真值字符数加权汇总。字符错误率（CER）越低越好，背景 SSIM 越接近 1 越好。</p>
+<div class="cols">
+<figure><h3>实际码率与 CER</h3><div id="curve"></div><figcaption>横轴为 H.264 有效码率（Mbps）。虚线标出原图 OCR 误差。点位取三轮合计，悬停可看数值。</figcaption></figure>
+<div id="ranking" aria-live="polite"></div></div>
+<div id="verdict"></div><p id="motion" class="small"></p>
+<details><summary>查看分类、滚动错位和原图识别下限</summary><div id="scenes"></div></details>
+<details><summary>逐轮码率、实际字节配对与识别明细</summary><div id="repeats"></div></details>
+<h3>相同滚动时刻下的分辨率与帧率取舍</h3>
+<p class="small">普通编码，统一在 1920 × 1080 画布阅读。60 fps 组在滚动时加绘半帧。720p 先核对解码帧号，再用双三次插值放大。</p>
+<div id="formats"></div>
+<h3>真实 WebRTC 回放中，哪些文字呈现在 Viewer 上？</h3>
+<p class="small">另外六次 1080p30 回放使用相同的自绘文档，固定 2 Mbps 上限。以文档回放源代替 WGC，经过实时 NVENC、WebRTC 和 Viewer 硬解。按 Viewer 实际提交的像素编号取六次交集，离线解码对应的发送码流，用该帧的真值评分。</p>
+<div id="replay"></div>
+</section>
+<section id="latency"><div class="line"><h2><i>02</i>双进程实时延迟</h2><fieldset id="speeds" aria-label="选择帧率"></fieldset></div>
+<p>同机回环，Host 自绘运动画布，Viewer 硬解。预热 30 秒后连续测量 120 秒，三轮轮换顺序。下表列每项指标的中位数，增量按同轮配对后取中位数。</p>
+<div id="incomplete"></div><div id="latencyData"></div>
+<div class="line"><h3>每秒采集到提交的 p95</h3><fieldset id="rounds" aria-label="选择时间线轮次"></fieldset></div>
+<figure id="timeline"></figure>
+<details><summary>全部轮次、资源和收发统计</summary><div id="liveRows"></div></details>
+</section>
+<section id="steps"><h2><i>03</i>编码预算从 8 降至 2，再回升至 4 Mbps</h2>
+<p>1080p60 启用 AI。固定测量结束后各保持 8 秒，按切换前 7 秒和每次切换后首 7 秒统计。这里没有网络仿真或跨机链路。</p>
+<div id="stepData"></div></section>
+<section id="paths"><h2><i>04</i>GPU 送帧路径对照</h2>
+<p>相同 1080p60 合成画面、8 Mbps 预算、单槽串行编码。p95 从绘制命令提交后计至取出码流。吞吐为非实时回放速度，不含 Viewer。</p><div id="pathData"></div>
+</section>
+<section id="examples"><h2><i>05</i>回看同帧文字和失败案例</h2>
+<p>2 Mbps 首轮，同一帧、同一文字框。每类选 6 个不同帧，优先保留识别改善和退步的行。点击图像可按原生像素查看，横向滑动对比右侧各列。</p>
+<div class="wrap"><img tabindex="0" id="crops" src="data:image/png;base64,__CROPS__" alt="原图和六种编码结果的同帧裁剪"></div><div id="errors"></div>
+</section>
+<section id="method"><h2><i>06</i>复现与判定规则</h2><div id="hardware"></div>
+<pre>pwsh -File tools/lab.ps1 -Case quality-final
+python -m ml.final_report runs/&lt;run_id&gt;</pre>
+<p class="small">第一行运行完整实验。第二行使用已保存的本机数据重新生成报告。环境、源码版本与二进制指纹见 manifest.json 和 quality/manifest.json。完整逐轮数据保存在 quality.csv、formats.csv、replay.csv、live.csv、live-timeline.csv、steps.csv 和 paths.csv。</p>
+</section>
+<noscript>交互报告需要启用本地 JavaScript。也可直接阅读同目录下的 CSV 文件。</noscript>
+</main>
+<footer>FluxStream &nbsp; / &nbsp; 第 11 周 &nbsp; · &nbsp; 单机双进程 &nbsp; · &nbsp; 合成测试画面 &nbsp; · &nbsp; 所有数据与图片均随页保存</footer>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+"use strict";
+const by=id=>document.getElementById(id);
+const {machine:m,quality:q,live:l,formats:f,replay:rp,follow_up:extra,paths,examples}=JSON.parse(by('data').textContent);
+const put=(id,html)=>{by(id).innerHTML=html};
+const esc=x=>String(x??"—").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
+const num=(x,n=2)=>x==null?"—":Number(x).toFixed(n), pct=(x,n=2)=>x==null?"—":num(100*x,n)+"%";
+const sign=x=>x==null?"—":(x>0?"+":"")+num(x,3), mb=x=>num(x/1e6,3);
+const names={reference:"原图",plain:"普通编码",aq:"原生 AQ",sobel:"Sobel",oracle:"真实框参考",ai:"AI 当帧",reuse:"AI 复用",
+             off:"关闭 AI",observe:"仅推理",apply:"启用选区",slow:"选区 5 Hz",zh:"中文",code:"英文代码",cad:"CAD",mixed:"混合背景",
+             still:"静态",scroll:"滚动",cpu:"CPU 回读上传",bgra:"直接 BGRA",nv12:"GPU 转 NV12"};
+const name=x=>names[x]??x;
+const colors={plain:"#526477",aq:"#b26229",sobel:"#315ec2",oracle:"#9c73b2",ai:"#008274",reuse:"#cf4f6e",
+              off:"#526477",observe:"#315ec2",apply:"#008274",slow:"#b26229",r1:"#315ec2",r2:"#008274",r3:"#b26229"};
+const methods=["plain","aq","sobel","oracle","ai","reuse"];
+function table(head,rows,attr=""){
+  const header=head.split("|").map(x=>"<th scope='col'>"+esc(x)+"</th>").join("");
+  const body=rows.map(r=>`<tr class="${r.hi?'hi':''}">${r.map((v,i)=>`<td class="${r.style?.[i]??''}">${esc(v)}</td>`).join("")}</tr>`).join("");
+  return `<div class="wrap" tabindex="0"><table class="${attr}"><thead><tr>${header}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+const mark=(r,hi)=>Object.assign(r,{hi});
+const pill=status=>`<span class="pill ${status==null?'':status?'pass':'fail'}">${status==null?'待判定':status?'达标':'未达标'}</span>`;
+const note=(text,warn=false)=>`<p class="note ${warn?'warn':''}">${esc(text)}</p>`;
+function tabs(id,options,value,select){
+  by(id).replaceChildren(...options.map(([key,text])=>{
+    const b=document.createElement("button");
+    b.textContent=text;
+    b.setAttribute("aria-pressed",key===value);
+    b.onclick=()=>{tabs(id,options,key,select); select(key)};
+    return b;
+  }));
+}
+function chart(series,maxX,minY,maxY,ticks,unit,wide=false,ref=null){
+  const w=wide?1030:490,h=wide?236:256,x0=47,y0=19,x1=w-19,y1=h-32;
+  const x=v=>x0+(x1-x0)*v/maxX,y=v=>y1-(v-minY)*(y1-y0)/(maxY-minY);
+  let svg=`<svg role="img" aria-label="${esc(unit)}" viewBox="0 0 ${w} ${h}">`;
+  for(let i=0;i<=4;i++){
+    const v=minY+(maxY-minY)*i/4;
+    svg+=`<path d="M${x0} ${y(v)}H${x1}" stroke="#dbe5ea"/><text x="${x0-9}" y="${y(v)+4}" text-anchor="end">${num(v,v%1?1:0)}${unit}</text>`;
+  }
+  ticks.forEach(t=>svg+=`<text x="${x(t)}" y="${h-7}" text-anchor="middle">${t}</text>`);
+  if(ref!=null)svg+=`<path d="M${x0} ${y(ref)}H${x1}" stroke="#718794" stroke-dasharray="4 4"/>`;
+  let legend="";
+  for(const [key,title,pts] of series){
+    const c=colors[key];
+    let d="",move=true,points="";
+    for(const [a,b] of pts){
+      if(b==null){move=true;continue}
+      const coord=`${num(x(a))} ${num(y(b))}`;
+      d+=(move?"M":"L")+coord;
+      move=false;
+      if(pts.length<40)points+=`<circle cx="${x(a)}" cy="${y(b)}" r="4" stroke="white" stroke-width="1.4" fill="${c}"><title>${esc(title)} · ${num(a,3)} / ${num(b,3)}${unit}</title></circle>`;
+    }
+    svg+=`<path d="${d}" stroke="${c}" stroke-width="${wide?1.65:2.5}" stroke-linejoin="round" fill="none"/>${points}`;
+    legend+=`<span><i class="dot" style="--swatch:${c}"></i>${esc(title)}</span>`;
+  }
+  return `<div class="legend">${legend}</div>${wide?'<div class="wrap plot"><div>':''}${svg}</svg>${wide?'</div></div>':''}`;
+}
+const rowsAt=(bps,list=q.summary)=>list.filter(r=>r.target===bps);
+const find=(bps,kind,list=q.summary)=>rowsAt(bps,list).find(r=>r.method===kind);
+const check=find(2e6,"ai",q.comparisons),base=find(2e6,check.baseline),primary=find(2e6,"ai");
+const current=(fps,mode)=>l.summary.find(r=>r.rate===fps&&r.mode===mode);
+const video=current(60,"off"), applied=current(30,"apply");
+const relative=r=>r.relative_gain==null?"基线为零":(r.relative_gain<0?"升高 ":"降低 ")+pct(Math.abs(r.relative_gain));
+const result=(title,value,unit,goal,passed)=>`<div><div class="line"><strong>${title}</strong>${pill(passed)}</div><b>${value}<small> ${unit}</small></b><p>${goal}</p></div>`;
+by("intro").textContent=`2 Mbps 下，${name(check.baseline)}是最强非 AI 基线，CER 为 ${pct(base.cer)}，AI 当帧为 ${pct(primary.cer)}，模拟异步复用为 ${pct(find(2e6,"reuse").cer)}。`+
+  (!q.source.ok?"原图识别误差超限，画质结论暂缓。":!check.comparable?"实际码率超出配对容差，只展示曲线。":"");
+put("tags",[m.gpu_id,"驱动 "+m.driver,"本机双进程","三轮交叉对照","自绘测试画布"].map(x=>`<span>${esc(x)}</span>`).join(""));
+const controls=l.trials.filter(r=>r.rate===60&&r.mode==="off");
+put("summary",result("有效帧率",num(video.fps),"fps","1080p60 · 每轮 ≥ 57",controls.every(r=>r.fps>=57))+
+  result("采集到提交 p95",num(video.capture_p95),"ms","关闭 AI · 每轮 ≤ 50 ms",controls.every(r=>r.capture_p95<=50))+
+  result("AI 视频 p95 增量",sign(applied.source_delta),"ms","1080p30 · 源到提交 Δp95 中位数 ≤ 3 ms",applied.matched?applied.source_delta<=3:null)+
+  result("当帧 CER 相对改善",check.comparable?pct(check.relative_gain,1):"—","","2 Mbps · ≥ 10% 且保住背景与符号",check.passed));
+const raw=q.source.overall;
+if(!q.source.ok){
+  const issues=Object.entries(q.source.categories).filter(([_,r])=>r.cer>.06)
+    .map(([k,r])=>name(k)+" 原图 CER "+pct(r.cer,3)+"，超过 6% 的单类上限。"+(r.errors===q.source.missing_spaces[k]?r.errors+" 个错误均为漏读空格。":r.errors+" 个错误中有 "+q.source.missing_spaces[k]+" 个可归因于漏读空格。"));
+  put("ceiling",note("原图整体 CER "+pct(raw.cer,3)+"。"+issues.join(" ")+"计分保留内部空格，以下结果仅供分析。",true));
+}
+function adoption(motion){
+  const parts=q.coverage.filter(r=>r.method==="reuse"&&r.motion===motion);
+  const count=k=>parts.reduce((sum,r)=>sum+r[k],0);
+  return count("applied")+" / "+count("frames")+" 帧";
+}
+by("motion").textContent="复用模拟在静态场景采用了 "+adoption("still")+"，滚动场景采用了 "+adoption("scroll")+"。快速滚动时大部分帧回退到普通编码。";
+const curve=methods.map(key=>[key,name(key),q.summary.filter(r=>r.method===key).map(r=>[r.actual_bps/1e6,100*r.cer])]);
+const bound=Math.max(...q.summary.map(r=>r.cer),raw.cer)*100;
+put("curve",chart(curve,Math.max(8.4,...q.summary.map(r=>r.actual_bps/1e6+.2)),0,Math.max(2,Math.ceil(bound/2)*2),[0,2,4,6,8],"%",false,raw.cer*100));
+function quality(bps){
+  const all=rowsAt(bps), c=find(bps,"ai",q.comparisons), used=find(bps,"reuse",q.comparisons), trials=rowsAt(bps,q.trials);
+  put("ranking",`<h3>${bps/1e6} Mbps · 三轮合计</h3>`+table("方法|实际 Mbps|CER|背景 SSIM|关键误读|码流数",
+    all.map(r=>mark([name(r.method),mb(r.actual_bps),pct(r.cer),num(r.ssim,5),r.critical_errors,r.unique_streams],r.method==="ai")))+
+    `<p class="small">原图 CER ${pct(raw.cer)}。关键误读计三轮总次数。码流数为三轮中 SHA-256 不同的码流数量。</p>`);
+  let verdict=!c.comparable?"实际码率未配平，仅展示各自测量。":
+    `相对${name(c.baseline)}，AI 当帧 CER ${relative(c)}，绝对改善 ${num(100*c.absolute_gain,3)} 个百分点，背景 SSIM 降幅 ${num(c.background_drop,5)}，关键误读变化 ${c.critical_delta} 次。模拟复用 CER ${relative(used)}。`;
+  if(c.comparable&&c.background_drop>.01)verdict+=" 当帧组背景 SSIM 降幅超过 0.01。";
+  if(c.comparable&&used.background_drop>.01)verdict+=" 复用组背景 SSIM 降幅 "+num(used.background_drop,5)+"，超过 0.01。";
+  if(!q.source.ok)verdict+=" 原图 CER 超限，以上仅为观测值。";
+  verdict+=` 最大码率差 ${pct(c.max_gap)}。真实框只作参考。`;
+  put("verdict",note(verdict,c.passed!==true)+`<p class="small">AI 当帧逐帧使用 TensorRT 选区。AI 复用模拟 10 Hz 取样，假定下一帧可用，发生布局变化或运动超限就丢弃。两者均离线评分，双进程实验独立测时。</p>`+
+    (extra&&bps===2e6?note(`单变量复跑仅把 AI 当帧 ΔQP 从 −5 改为 −3。实际 ${mb(extra.actual_bps)} Mbps，CER ${pct(extra.cer)}，背景 SSIM ${num(extra.ssim,5)}。${extra.comparable?'两组码率配对合格。':'码率未配平。'}主结果和模型参数保持冻结。`):""));
+  const original=q.scenes.filter(r=>r.method==="reference");
+  const groups=original.map(r=>{
+    const match=t=>t.category===r.category&&t.motion===r.motion;
+    const cov=q.coverage.find(t=>match(t)&&t.method==="reuse");
+    return [name(r.category)+" · "+name(r.motion),pct(r.cer),...methods.map(k=>pct(q.scenes.find(t=>match(t)&&t.method===k&&t.target===bps).cer)),pct(cov.adoption,1),pct(cov.lost_fraction,1)];
+  });
+  put("scenes",table("场景|原图|普通|原生 AQ|Sobel|真实框|AI 当帧|AI 复用|复用率|块错位",groups)+
+    `<p class="small">原图判定上限为整体 3%、单类 6%。${Object.entries(q.source.categories).map(([k,v])=>name(k)+" "+pct(v.cer)).join(" · ")}。块错位统计原先命中文字、复用时已无文字的块占比，空白表示没有可计算样本。</p>`+
+    table("选区|平均块数|字形像素覆盖|采用帧|布局回退|运动回退",q.coverage.filter(r=>r.category==="all").map(r=>[name(r.method),num(r.mean_blocks,1),pct(r.ink),r.applied+" / "+r.frames,r.layout_fallback,r.motion_fallback])));
+  put("repeats",table("轮次|方法|设定 Mbps|实际 Mbps|峰值 Mbps|CER|背景 SSIM|关键误读|评分帧|错误 / 字符",
+    trials.map(r=>[r.repeat,name(r.method),mb(r.encoder_bps),mb(r.actual_bps),mb(r.peak_bps),pct(r.cer,3),num(r.ssim,5),r.critical_errors,r.samples,r.errors+" / "+r.characters]))+
+    table("轮次|方法 A|方法 B|A · Mbps|B · Mbps|差距|可比",rowsAt(bps,q.pairs).map(r=>[r.repeat,name(r.left),name(r.right),mb(r.left_bps),mb(r.right_bps),pct(r.gap),r.comparable?"是":"否"])));
+}
+tabs("rates",[2,4,8].map(n=>[n*1e6,n+" Mbps"]),2e6,quality);
+quality(2e6);
+put("formats",table("预算|格式|实际 Mbps|1 秒峰值|CER|背景 SSIM|关键误读|全档三轮配平",f.summary.map(r=>[r.target/1e6+" Mbps",r.method,mb(r.actual_bps),mb(r.peak_bps),pct(r.cer),num(r.ssim,5),r.critical_errors,r.comparable?"是":"否"]))+
+  "<details><summary>按输出规格核对实际码率</summary>"+
+  table("预算|轮次|格式 A|格式 B|A · Mbps|B · Mbps|差距|均在预算内|配平",
+    f.pairs.map(p=>[p.target/1e6+" Mbps",p.repeat,p.left,p.right,mb(p.left_bps),mb(p.right_bps),pct(p.gap),p.on_target?"是":"否",p.comparable?"是":"否"]))+
+  '<p class="small">全档配平要求三种格式逐轮两两满足条件。均在预算内指双方偏离预算不超过 3%。</p></details>');
+if(l.incomplete.length)put("incomplete",note("有 "+l.incomplete.length+" 次未完成的尝试，单独保留日志，不进入分位数计算。",true)+table("未完成组|Host 状态|Viewer 状态|已呈现帧数",l.incomplete.map(r=>[r.trial,r.host?.reason,r.viewer?.reason,r.viewer?.presented])));
+const replayTable=table("模式|实际 Mbps|共同帧 CER|静态 CER|滚动 CER|背景 SSIM|帧龄 p95 ms|采用率|块错位",
+  rp.summary.map(r=>[name(r.mode),mb(r.actual_bps),pct(r.cer),...["still","scroll"].map(x=>pct(rp.motion.find(t=>t.mode===r.mode&&t.motion===x)?.cer)),
+    num(r.ssim,5),num(r.age_p95_ms),pct(r.adoption,1),pct(r.lost_fraction)]));
+const replayRows=table("轮次 · 模式|编码帧|可见帧|可见率|样本覆盖|实际 Mbps|CER|关键误读|冻结率|块错位",
+  rp.trials.map(r=>[r.repeat+" · "+name(r.mode),r.encoded,r.visible,pct(r.coverage),r.visible_samples+" / "+rp.samples,mb(r.actual_bps),pct(r.cer),r.critical_errors,pct(r.frozen_fraction),pct(r.lost_fraction)]));
+const replayMotion=table("模式 · 场景|编码帧|采用选区|采用率|原先命中文字块|错位块|错位率|关键误读",
+  rp.motion.map(r=>[name(r.mode)+" · "+name(r.motion),r.encoded,r.applied,pct(r.adoption,1),r.correct,r.lost,pct(r.lost_fraction),r.critical_errors]));
+put("replay",note("共同可见 "+rp.common_frames+" / "+rp.frames+" 帧，实际评分 "+rp.common_samples+" / "+rp.samples+" 个预定时刻。"+
+  (rp.comparable?"三轮实际码率均配平。":"配对条件未全部满足，仅报告同预算下的观测。"),!rp.comparable)+replayTable+
+  "<details><summary>六次回放的可见率、逐轮指标与运动错位</summary>"+replayRows+
+  table("轮次|关闭 Mbps|启用 Mbps|码率差|均在预算 ±3%|配平",rp.pairs.map(p=>[p.repeat,mb(p.off_bps),mb(p.apply_bps),pct(p.gap),p.on_target?"是":"否",p.comparable?"是":"否"]))+
+  replayMotion+
+  table("模式 · 场景|30 Hz 时刻|呈现选区|时刻采用率|加权命中块|加权错位块|时刻加权错位率",
+    rp.motion.map(r=>[name(r.mode)+" · "+name(r.motion),r.ticks,r.applied_ticks,pct(r.tick_adoption),r.correct_ticks,r.lost_ticks,pct(r.tick_lost_fraction)]))+
+  '<p class="small">上表分别按编码帧和 30 Hz 采样时刻计数。固定时刻取最近提交的可见帧，每多显示一个时刻就再计一次命中文字和错位的块。开头仍显示预热画面时只计帧龄和冻结，不计入选区统计。CER 和关键误读只计六次共同呈现的抽样帧。</p></details>');
+let fps=30,repeat=1;
+function timeline(){
+  const lines=l.summary.filter(r=>r.rate===fps).map(r=>{
+    const series=l.timeline[`${fps}-${r.mode}-${repeat}`];
+    return [r.mode,name(r.mode),series.map(([delay],i)=>[i+1,delay])];
+  });
+  const cap=Math.max(20,Math.ceil(Math.max(...lines.flatMap(x=>x[2].map(p=>p[1])))/20)*20);
+  put("timeline",chart(lines,120,0,cap,[0,20,40,60,80,100,120],"",true)+
+    `<figcaption>第 ${repeat} 轮。横轴为测量秒数，纵轴为毫秒。每秒按该秒首次提交的不同帧计算 p95，无新帧时保留缺口。完整时间线见 live-timeline.csv。</figcaption>`);
+}
+function latency(rate){
+  fps=rate;
+  const modes=l.summary.filter(r=>r.rate===fps);
+  const all=l.trials.filter(r=>r.rate===fps);
+  const matched=modes.every(r=>r.matched);
+  const over=all.filter(r=>r.mode==="apply"&&Math.max(r.capture_delta,r.source_delta)>3);
+  put("latencyData",table("模式|不同帧/s|实际 Mbps|采集 p50|p95|p99|采集 Δp95|源 p50|p95|p99|源 Δp95|配平",
+    modes.map(r=>mark([name(r.mode),num(r.fps,3),mb(r.effective_bps),num(r.capture_p50),num(r.capture_p95),num(r.capture_p99),sign(r.capture_delta),
+     num(r.source_p50),num(r.source_p95),num(r.source_p99),sign(r.source_delta),r.matched?"是":"否"],r.mode==="apply")))+
+    `<p class="small">延迟单位均为毫秒。源从测试画布提交开始，采集从 WGC 取帧开始，终点均为 Viewer 调用 Present 之前。显示器扫描和像素响应未计入。每一帧通过画面编号与 CRC 对齐。</p>`+
+    (matched?"":note("部分实时组实际码率与同轮关闭组相差超过 3%。保留固定预算下的观测差，不作等码率判断。",true))+
+    (over.length?note("启用组有 "+over.length+" 轮的 p95 增量超过 3 ms。"+over.map(r=>"第 "+r.repeat+" 轮采集到提交 "+sign(r.capture_delta)+" ms，源到提交 "+sign(r.source_delta)+" ms。").join("")+"另测 5 Hz 取样上限以检查长尾波动。",true):"")+
+    "<h3>推理与同卡资源</h3>"+
+    table("模式|任务 / 秒|任务 p95|GPU p95|采用率|图龄 p95|最大图龄|显存峰值 MiB|GPU 利用率|峰温 °C",
+    modes.map(r=>[name(r.mode),num(r.ai_starts/120),num(r.ai_total_ms,3),num(r.ai_gpu_ms,3),r.mode==="off"?"—":pct(r.ai_adoption,1),
+      num(r.ai_age_ms),num(Math.max(...all.filter(t=>t.mode===r.mode).map(t=>t.ai_max_age_ms??0))||null),
+      Math.max(...all.filter(t=>t.mode===r.mode).map(t=>t.vram_mib)),num(r.gpu_pct,1)+"%",Math.max(...all.filter(t=>t.mode===r.mode).map(t=>t.peak_c))]))+
+    `<p class="small">任务时间含排队和数据交接，GPU 时间用 CUDA 事件测得。仅推理组记录可用图龄，关闭 QP 图。采用率按实际应用选区的编码帧计算。最大图龄、峰温和显存峰值取三轮最大值，显存和 GPU 负载为整卡每秒采样，包含其他进程。</p>`);
+  put("liveRows",table("轮次 · 模式|顺序|不同帧/s|实际 Mbps|峰值 Mbps|采集 p95|源 p95|源 Δp95|最长间隔|未显示|冻结|帧龄 p95|抖动缓冲",
+    all.map(r=>[r.repeat+" · "+name(r.mode),r.order,num(r.fps,3),mb(r.effective_bps),mb(r.peak_second_bps),num(r.capture_p95),num(r.source_p95),sign(r.source_delta),num(r.max_gap_ms),pct(r.missing_fraction),pct(r.frozen_fraction),num(r.age_p95),num(r.jitter_ms,3)]))+
+    `<p class="small">未显示按窗口内编码帧计。固定帧率网格上，距上一次不同画面提交超过 100 ms 计为冻结。帧龄从当前可见帧的源时刻开始计算。</p>`+
+    "<h3>管线分段 p95 · ms</h3>"+table("模式|源到取帧|取帧到送编|编码|传输|解码|转换|等待提交|提交调用",
+    modes.map(r=>[name(r.mode),...["source_to_capture","capture_to_submit","encode","transport","decode","convert","ready_to_present","present_call"].map(k=>num(r[k+"_p95"],3))]))+
+    "<h3>整段任务统计与资源消耗</h3>"+table("轮次 · 模式|完成|接收|采用帧|图龄 p95|推理 p95|显存 MiB|Host CPU|Viewer CPU|Host MiB|Viewer MiB",
+    all.map(r=>[r.repeat+" · "+name(r.mode),r.ai_completed,r.ai_accepted,r.ai_applied,num(r.ai_age_ms),num(r.ai_total_ms),r.vram_mib,num(r.host_cpu)+"%",num(r.viewer_cpu)+"%",num(r.host_mib,1),num(r.viewer_mib,1)]))+
+    "<h3>完整统计区间的 RTP 发送与接收反馈</h3>"+table("轮次 · 模式|覆盖秒数|有效载荷 Mbps|包头 kbps|重传字节|丢包|NACK|PLI|RTT p95 ms",
+    all.map(r=>[r.repeat+" · "+name(r.mode),num(r.rtp_seconds),mb(r.payload_bps),num(r.header_bps/1000),r.retransmit_bytes,r.lost,r.nacks,r.plis,num(r.rtt_ms,3)]))+
+    `<p class="small">WebRTC 采用完整的按秒统计区间。重传字节已计入 RTP 有效载荷，可选计数缺失时按桥接层约定记 0。CPU 按全部逻辑处理器归一化，进程内存为窗口结束时的工作集。</p>`);
+  timeline();
+}
+tabs("speeds",[[30,"30 fps · 2 Mbps"],[60,"60 fps · 8 Mbps"]],30,latency);
+tabs("rounds",[[1,"第 1 轮"],[2,"第 2 轮"],[3,"第 3 轮"]],1,key=>{repeat=key;timeline()});
+latency(30);
+const stepLines=[1,2,3].map(i=>["r"+i,"第 "+i+" 轮",l.steps.filter(r=>r.repeat===i).flatMap(r=>r.rates).map((v,j)=>[j+1,v/1e6])]);
+const stepMax=Math.max(10,...stepLines.flatMap(s=>s[2].map(p=>Math.ceil(p[1]))));
+put("stepData",chart(stepLines,21,0,stepMax,[1,4,7,8,11,14,15,18,21],"",true)+
+  `<p class="small">纵轴为有效码率（Mbps）。第 1–7、8–14、15–21 个采样秒分别对应 8、2、4 Mbps 预算。</p>`+
+  table("轮次|预算|首帧送编 Mbps|实际 Mbps|首个输出 ms|首次可见 ms|稳定用时 s|不同帧/s|最长间隔 ms|冻结 ms|NACK|PLI",
+   l.steps.map(r=>[r.repeat,r.target/1e6,mb(r.first_encoder_bps),mb(r.actual_bps),num(r.output_ms),num(r.visible_ms),r.stable_s??"未达到",num(r.fps),num(r.max_gap_ms),num(r.freeze_ms),r.nacks,r.plis]))+
+  `<p class="small">从 Host 记录预算指令起算，首次可见要求 NVENC 目标已响应预算、Viewer 读出相应画面编号。回升时送编目标须高于 2 Mbps。稳定用时取连续两个完整秒的实际码率均落在预算 ±10% 内的最早结束时刻。未达到也可能是画面本身用不完预算。冻结时长只计相邻可见新帧间隔超出 100 ms 的部分。</p>`);
+put("pathData",table("轮次 · 方法|CPU 占用|CPU ms/帧|读 / 写 MB/s|吞吐 fps|p50 ms|p95 ms|实际 Mbps|RGB 平均误差|灰阶逆序|配平",
+  paths.map(r=>[r.repeat+" · "+name(r.mode),num(r.cpu_percent)+"%",num(r.cpu_ms_per_frame,3),num(r.readback_bytes/120e6,1)+" / "+num(r.upload_bytes/120e6,1),
+    num(r.throughput_fps,1),num(r.p50_ms,3),num(r.p95_ms,3),mb(r.actual_bps),num(r.rgb_mae,3),r.gray_order_errors,r.rate_matched==="True"?"是":"否"]))+
+  `<p class="small">读写按 120 秒媒体时长折算 CPU 与 GPU 交换的整帧逻辑字节。CPU 含绘图、编码和文件输出。色条误差按每帧 16 个颜色中心的 RGB 绝对差平均。实际码率差超过 3% 的轮次仅提供各自观测。</p>`);
+const crops=by("crops");
+crops.onclick=()=>crops.classList.toggle("zoom");
+crops.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();crops.click()}};
+const errors=examples.filter(r=>Math.max(r.errors.ai,r.errors.reuse)>r.errors[r.baseline]);
+function textRows(list){
+  return table("帧号|真值|原图 OCR|"+name(examples[0].baseline)+"|AI 当帧|AI 复用",list.map(r=>{
+    const cells=[r.frame,r.truth,r.text.reference,r.text[r.baseline],r.text.ai,r.text.reuse];
+    cells.style={};
+    ["ai","reuse"].forEach((k,i)=>cells.style[4+i]=r.errors[k]>r.errors[r.baseline]?"bad":r.errors[k]<r.errors[r.baseline]?"good":"");
+    return cells;
+  }),"scrolltext");
+}
+put("errors",`<h3>选取行中有 ${errors.length} 行出现退步</h3><p class="small">红色表示本行比可部署基线多错字符，绿色表示少错。样例经过挑选，不能用于估计整体错误率。</p>`+
+  (errors.length?textRows(errors.slice(0,4)):"")+`<details><summary>查看全部 ${examples.length} 行真值与识别结果</summary>${textRows(examples)}</details>`);
+const versions=Object.entries(m.versions).map(([key,value])=>esc(key)+" "+esc(value)).join(" · ");
+put("hardware",`<p class="small">${esc(m.os)} · ${esc(m.cpu)} · ${esc(m.gpu_id)} · 驱动 ${esc(m.driver)} · ${esc(m.preset)} · 画布种子 ${esc(m.seed)}</p><p class="small">${versions}</p>
+<p class="small">每条离线码流预热 30 秒，取 120 秒媒体内容，编码长度按帧计。2、4、8 Mbps 每档六种方法各三轮，GOP 2 秒。调码只看输出字节。因 2 Mbps 附近存在码率跳变，正式校准瞄准 1.960 Mbps，仍按 2 Mbps 判定。逐轮对每一对方法计算（较大值 − 较小值）/ 较小值。两者距目标及相互差距均不超过 3% 才配对。</p>
+<p class="small">CER 由替换、删除和插入总数除以真值字符总数得到。2 Mbps 要求相对最强可部署非 AI 基线降低至少 10%，背景亮度 SSIM 降幅不超过 0.01，并复查关键字符误读不增加。若原图误差超限、无法配平或基线为零，保留观测并暂停相对改善判定。</p>
+<details><summary>构建、测试集与模型 SHA-256</summary>${["host_sha256","viewer_sha256","bridge_sha256","plugin_sha256","replay_sha256","plan_sha256","weights","holdout","source_sha256","ocr","ffmpeg"].map(k=>`<p class="hash">${k} &nbsp; ${esc(m[k])}</p>`).join("")}</details>`);
+document.documentElement.dataset.rendered="ready";
+</script>
+</html>

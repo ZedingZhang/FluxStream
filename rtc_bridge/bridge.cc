@@ -206,6 +206,10 @@ struct Stats : RTCStatsCollectorCallback {
                     check(*report, *stream, stream->frames_encoded.value_or(0), stream->bytes_sent.value_or(0));
                     box->status.implementation_verified = stream->encoder_implementation == "FluxStream NVENC";
                     box->status.retransmitted_packets = stream->retransmitted_packets_sent.value_or(0);
+                    box->status.header_bytes = stream->header_bytes_sent.value_or(0);
+                    box->status.retransmitted_bytes = stream->retransmitted_bytes_sent.value_or(0);
+                    box->status.nack_count = stream->nack_count.value_or(0);
+                    box->status.pli_count = stream->pli_count.value_or(0);
                 }
         } else {
             for (auto stream : report->GetStatsOfType<RTCInboundRtpStreamStats>())
@@ -222,6 +226,10 @@ struct Stats : RTCStatsCollectorCallback {
                     // RFC 3550 counts duplicate packets as negative losses.
                     s.packets_lost = std::max(0, stream->packets_lost.value_or(0));
                     s.retransmitted_packets = stream->retransmitted_packets_received.value_or(0);
+                    s.header_bytes = stream->header_bytes_received.value_or(0);
+                    s.retransmitted_bytes = stream->retransmitted_bytes_received.value_or(0);
+                    s.nack_count = stream->nack_count.value_or(0);
+                    s.pli_count = stream->pli_count.value_or(0);
                 }
         }
     }
@@ -721,7 +729,7 @@ struct FrPeer final : webrtc::PeerConnectionObserver, webrtc::DataChannelObserve
     uint32_t received = 0;
 };
 
-extern "C" __declspec(dllexport) const FrApi* flux_rtc_v4()
+extern "C" __declspec(dllexport) const FrApi* flux_rtc_v5()
 {
     static const FrApi api{
         [](int host, const FrH264* media) -> FrPeer* {

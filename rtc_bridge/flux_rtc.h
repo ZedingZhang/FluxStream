@@ -83,6 +83,8 @@ typedef struct FrStatus {
     // Latest ICE RTT, nonnegative loss and cumulative retransmits sent
     // (Host) or received (Viewer). Missing optional values default to zero.
     uint64_t rtt_us, packets_lost, retransmitted_packets;
+    uint64_t header_bytes, retransmitted_bytes;
+    uint32_t nack_count, pli_count;
     int motion; // Unordered zero-retransmit channel open (GPU sessions).
 } FrStatus;
 

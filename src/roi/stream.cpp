@@ -67,11 +67,11 @@ Stream::~Stream()
 }
 
 void Stream::open(ID3D11Device* device, const std::filesystem::path& plan,
-                  const std::filesystem::path& directory, bool test)
+                  const std::filesystem::path& directory, Mode mode)
 {
     if (plan.empty())
         return;
-    test_ = test;
+    mode_ = mode;
     if (!directory.empty()) {
         log_.exceptions(std::ios::failbit | std::ios::badbit);
         log_.open(directory / "ai.csv");
@@ -100,9 +100,9 @@ void Stream::open(ID3D11Device* device, const std::filesystem::path& plan,
             failure_ = "plugin";
         }
     }
-    mapped_ = failure_.empty();
-    monitor_ = mapped_;
-    status_ = mapped_ ? Status::loading : Status::fallback;
+    mapped_ = failure_.empty() && mode != Mode::observe;
+    monitor_ = failure_.empty();
+    status_ = monitor_ ? Status::loading : Status::fallback;
 }
 
 void Stream::unsupported()
@@ -136,14 +136,14 @@ std::span<const std::int8_t> Stream::select(ID3D11Texture2D* image, Frame frame)
         bypass = failure_;
     else if (!bypass.empty())
         phase = "startup";
-    else if (test_) {
+    else if (mode_ == Mode::test) {
         if (!first_)
             first_ = now;
         phase = inject(frame, now - first_, delay, bypass);
     }
     if (frame.revision & 1)
         bypass = "disabled";
-    auto decision = policy_.step(frame, now, done > 0, bypass);
+    auto decision = policy_.step(frame, now, done > 0, bypass, mode_ == Mode::half_rate ? 2 * interval : interval);
     if (decision.accepted)
         ready_ = completed_;
     if (decision.start && !backend_.start(backend_.context, image, delay)) {
@@ -152,8 +152,11 @@ std::span<const std::int8_t> Stream::select(ID3D11Texture2D* image, Frame frame)
     }
     if (!failure_.empty())
         monitor_ = false;
+    if (mode_ == Mode::observe && decision.reason == "applied")
+        decision.reason = "observed";
     const bool apply = decision.reason == "applied";
-    status_ = apply ? Status::on : decision.reason == "disabled" ? Status::off :
+    status_ = decision.reason == "observed" ? Status::observing :
+              apply ? Status::on : decision.reason == "disabled" ? Status::off :
               decision.reason == "loading" || decision.reason == "warming" ||
               decision.reason == "pending" ? Status::loading : Status::fallback;
     const Map& result = apply ? ready_ : plain;
@@ -163,7 +166,7 @@ std::span<const std::int8_t> Stream::select(ID3D11Texture2D* image, Frame frame)
             std::count(result.begin(), result.end(), delta), int(decision.start), int(done > 0),
             int(decision.accepted), int(policy_.pending()), timing.slot, timing.map_us, timing.unmap_us,
             timing.gpu_us, timing.total_us, frame.view.layout, frame.revision, frame.w, frame.h, int(frame.view.valid));
-        if (test_ && (decision.accepted || !failure_.empty()))
+        if (mode_ == Mode::test && (decision.accepted || !failure_.empty()))
             log_.flush();
     }
     return mapped_ ? std::span<const std::int8_t>(result) : std::span<const std::int8_t>{};

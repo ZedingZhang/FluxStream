@@ -1,10 +1,11 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [ValidateSet('doctor', 'capture', 'encoder-probe', 'qp-check', 'local-video', 'rtc-smoke', 'rate-step', 'rtc-gpu', 'rtc-interaction', 'ai-overload', 'quality-baseline')] [string]$Case = 'doctor',
+    [ValidateSet('doctor', 'capture', 'encoder-probe', 'qp-check', 'local-video', 'rtc-smoke', 'rate-step', 'rtc-gpu', 'rtc-interaction', 'ai-overload', 'quality-baseline', 'quality-final')] [string]$Case = 'doctor',
     [ValidateRange(15, 600)] [int]$Seconds = 180,
     [ValidateRange(10, 120)] [int]$ResizeCount = 10,
-    [uint32]$Seed = 1337
+    [uint32]$Seed = 1337,
+    [string]$Resume
 )
 
 Set-StrictMode -Version Latest
@@ -173,7 +174,7 @@ if ($Case -eq 'rtc-gpu') {
     }
     if (!$PSBoundParameters.ContainsKey('Seconds')) { $Seconds = 30 }
 }
-if ($Case -in 'rtc-smoke','rate-step','rtc-interaction','ai-overload','quality-baseline' -and ($PSBoundParameters.ContainsKey('ResizeCount') -or
+if ($Case -in 'rtc-smoke','rate-step','rtc-interaction','ai-overload','quality-baseline','quality-final' -and ($PSBoundParameters.ContainsKey('ResizeCount') -or
     $PSBoundParameters.ContainsKey('Seconds') -or $PSBoundParameters.ContainsKey('Seed'))) {
     throw "$Case uses a fixed sequence. Omit -Seconds, -ResizeCount and -Seed."
 }
@@ -186,7 +187,15 @@ if ($Case -in 'encoder-probe','qp-check' -and
     throw '-Seconds and -ResizeCount are capture-only options. Video cases have a fixed test sequence.'
 }
 $runId = '{0:yyyyMMdd-HHmmss}-{1}-{2}' -f [datetime]::UtcNow, $Case, [guid]::NewGuid().ToString('N')
-$runDir = (New-Item -ItemType Directory -Path "$root/runs/$runId").FullName
+if ($Resume) {
+    if ($Case -ne 'quality-final' -or $Resume -cnotmatch '^\d{8}-\d{6}-quality-final-[0-9a-f]{32}\z') {
+        throw 'Use -Resume with a quality-final run ID.'
+    }
+    $runId = $Resume
+    $runDir = (Get-Item -LiteralPath "$root/runs/$runId").FullName
+} else {
+    $runDir = (New-Item -ItemType Directory -Path "$root/runs/$runId").FullName
+}
 Write-Host "Run directory: $runDir"
 
 # Inspect the build cache as data. Never source a machine-local environment script.
@@ -199,8 +208,14 @@ if (Test-Path -LiteralPath "$build/CMakeCache.txt") {
 $dependencies = Get-Content -LiteralPath "$root/deps.lock.json" -Raw | ConvertFrom-Json
 $videoBin = "$root/out/tools/ffmpeg-$($dependencies.ffmpeg.version)-essentials_build/bin"
 $qualityPython = ''
-if ($Case -eq 'quality-baseline') {
+if ($Case -in 'quality-baseline','quality-final') {
     $qualityPython = "$root/out/tools/quality/python/python.exe"
+    if ($Case -eq 'quality-final') {
+        $qualityPython = if ($env:FLUXSTREAM_PYTHON) { $env:FLUXSTREAM_PYTHON }
+            elseif (Test-Path "$root/.venv/Scripts/python.exe") { "$root/.venv/Scripts/python.exe" }
+            else { "$root/out/tools/ml/venv/Scripts/python.exe" }
+        $qualityPython = (Resolve-Path -LiteralPath $qualityPython).Path
+    }
     & "$PSScriptRoot/setup-quality.ps1"
     if (!(Test-Path -LiteralPath "$videoBin/ffmpeg.exe")) { & "$PSScriptRoot/setup-video.ps1" }
 }
@@ -226,7 +241,7 @@ if ($tools.git -and (Test-Path -LiteralPath "$root/.git")) {
 $gpu = Invoke-LabProcess $hostExe @('--diagnose') | ConvertFrom-Json
 $manifest = [ordered]@{
     run_id = $runId; case = $Case; seed = $Seed
-    seconds = switch ($Case) { 'capture' { $Seconds } 'encoder-probe' { 10 } 'qp-check' { 4 } 'local-video' { $Seconds } 'rtc-gpu' { $Seconds } 'quality-baseline' { 120 } }
+    seconds = switch ($Case) { 'capture' { $Seconds } 'encoder-probe' { 10 } 'qp-check' { 4 } 'local-video' { $Seconds } 'rtc-gpu' { $Seconds } 'quality-baseline' { 120 } 'quality-final' { 120 } }
     resize_count = if ($Case -eq 'capture') { $ResizeCount } else { 0 }
     preset = $preset; build_type = $cache['CMAKE_BUILD_TYPE']; git = $git
     host_sha256 = (Get-FileHash -LiteralPath $hostExe).Hash
@@ -237,12 +252,12 @@ $manifest = [ordered]@{
     gpu = $gpu; fonts = @(Get-LabFonts); tools = $tools
     dependencies = $dependencies
 }
-if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction','ai-overload') {
+if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction','ai-overload','quality-final') {
     $bridge = Join-Path $build 'flux_rtc.dll'
     if ($cache['FLUXSTREAM_RTC'] -ne 'ON' -or !(Test-Path -LiteralPath $bridge) -or !$manifest.viewer_sha256) {
         throw 'Rebuild Host and Viewer with FLUXSTREAM_RTC enabled.'
     }
-    $manifest.trials = switch ($Case) { 'rate-step' { 1 } 'rtc-smoke' { 10 } 'rtc-gpu' { 4 } 'rtc-interaction' { 2 } 'ai-overload' { 3 } }
+    $manifest.trials = switch ($Case) { 'rate-step' { 1 } 'rtc-smoke' { 10 } 'rtc-gpu' { 4 } 'rtc-interaction' { 2 } 'ai-overload' { 3 } 'quality-final' { 3 } }
     $manifest.bridge_sha256 = (Get-FileHash -LiteralPath $bridge).Hash
     $manifest.compile_flags = @($cache['CMAKE_CXX_FLAGS'], $cache['CMAKE_CXX_FLAGS_RELEASE'])
     $manifest.bridge_build_sha256 = (Get-FileHash -LiteralPath "$root/rtc_bridge/BUILD.gn").Hash
@@ -250,7 +265,7 @@ if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction','ai-overload')
     $tools.clang = @{ version = $dependencies.webrtc_sdk.clang_version }
     foreach ($tool in $tools.Values) { if ($tool) { $tool.Remove('path') } }
 }
-if ($Case -eq 'ai-overload') {
+if ($Case -in 'ai-overload','quality-final') {
     $plan = "$root/out/models/text-roi-v1/text-roi.plan"
     $plugin = "$build/ai/flux_ai.dll"
     if ($cache['FLUXSTREAM_TENSORRT'] -ne 'ON' -or !(Test-Path $plan) -or !(Test-Path $plugin)) {
@@ -263,15 +278,38 @@ if ($Case -eq 'quality-baseline') {
     $manifest.trials = 3
     foreach ($tool in $tools.Values) { if ($tool) { $tool.Remove('path') } }
 }
-$manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$runDir/manifest.json" -Encoding utf8
+if ($Case -eq 'quality-final') {
+    $model = Get-Content -Raw "$root/out/models/text-roi-v1/metrics.json" | ConvertFrom-Json
+    if (!$model.passed -or $manifest.plan_sha256 -ne $model.sha256.'text-roi.plan') { throw 'Unexpected TensorRT plan' }
+    $manifest.warmup_seconds = 30
+    $manifest.live = @{ fps = @(30,60); budget_mbps = @(2,8); modes = @('off','observe','apply'); step_mbps = @(8,2,4); step_seconds = 8 }
+    $manifest.gpu_id = (& nvidia-smi --query-gpu=name --format=csv,noheader -i 0).Trim()
+    $manifest.driver = (& nvidia-smi --query-gpu=driver_version --format=csv,noheader -i 0).Trim()
+    $manifest.cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1).Name.Trim()
+    if ($gpu.adapter_name -ne $manifest.gpu_id) { throw 'GPU 0 does not match Host' }
+}
+if ($Resume) {
+    $previous = Get-Content -LiteralPath "$runDir/manifest.json" -Raw | ConvertFrom-Json
+    foreach ($key in 'run_id','case','preset','host_sha256','viewer_sha256','bridge_sha256','plan_sha256','plugin_sha256','driver','gpu_id','cpu','seconds','warmup_seconds','seed') {
+        if ($manifest[$key] -ne $previous.$key) { throw "Cannot resume after $key changed" }
+    }
+} else {
+    $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$runDir/manifest.json" -Encoding utf8
+}
 Write-Host "GPU: $($gpu | ConvertTo-Json -Compress)"
-if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction','ai-overload') {
+if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction','ai-overload','quality-final') {
     . "$PSScriptRoot/local-video.ps1"
     . "$PSScriptRoot/rtc-smoke.ps1"
-    if ($Case -in 'rtc-gpu','rtc-interaction','ai-overload') {
+    if ($Case -in 'rtc-gpu','rtc-interaction','ai-overload','quality-final') {
         if (!$gpu.wgc_supported -or !$gpu.d3d11va_h264_nv12) { throw 'WGC or D3D11 H.264 NV12 unavailable' }
     }
-    if ($Case -eq 'ai-overload') {
+    if ($Case -eq 'quality-final') {
+        . "$PSScriptRoot/rate-step.ps1"
+        . "$PSScriptRoot/rtc-gpu.ps1"
+        . "$PSScriptRoot/quality-final.ps1"
+        Push-Location $root
+        try { Invoke-FinalBenchmark } finally { Pop-Location }
+    } elseif ($Case -eq 'ai-overload') {
         . "$PSScriptRoot/rate-step.ps1"
         . "$PSScriptRoot/ai-overload.ps1"
         Invoke-AiOverload

@@ -12,7 +12,7 @@ RtcH264::RtcH264(const std::filesystem::path& directory, unsigned fps, bool hard
 {
     gpu_ = create_device();
     // NvEncoder enables ID3D11Multithread protection before the producer starts.
-    ai_.open(gpu_.device.Get(), options.plan, directory, options.test);
+    ai_.open(gpu_.device.Get(), options.plan, directory, options.mode);
     EncoderConfig config{.width = FR_WIDTH, .height = FR_HEIGHT, .bitrate = bitrate_, .fps = fps_,
                          .qpMap = ai_.qp_map_enabled(), .level = fps_ == 60 ? 42u : 40u};
     try {

@@ -64,6 +64,7 @@ private:
 };
 
 void qp_check(const Device& gpu, const std::filesystem::path& directory, unsigned seed);
-void quality_encode(const std::filesystem::path& directory, std::wstring_view mode, unsigned bitrate, unsigned frames);
+void quality_encode(const std::filesystem::path& directory, std::wstring_view mode, unsigned bitrate,
+                    unsigned frames, unsigned fps, unsigned height);
 
 } // namespace flux

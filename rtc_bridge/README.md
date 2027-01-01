@@ -31,7 +31,7 @@ pwsh -NoProfile -File tools/lab.ps1 -Case rtc-smoke
 
 ## 调用约定
 
-[flux_rtc.h](flux_rtc.h) 定义唯一导出入口 `flux_rtc_v4`，通过函数表创建和销毁不透明对象。MSVC 应用仅在 `--rtc`、`--rtc-h264` 和 `--rtc-gpu` 模式加载 DLL。请一起更新两个 exe 和 DLL。每个进程一个会话，UI 线程负责轮询和信令。Host 的单独送帧线程先于 PeerConnection 停止。适配层在 WebRTC 信令线程上注销观察者、移除接收端、关闭连接并释放工厂，最后停止信令线程和网络线程。异步 SDP 和统计回调只持有共享消息队列及状态。
+[flux_rtc.h](flux_rtc.h) 定义唯一导出入口 `flux_rtc_v5`，通过函数表创建和销毁不透明对象。MSVC 应用仅在 `--rtc`、`--rtc-h264` 和 `--rtc-gpu` 模式加载 DLL。请一起更新两个 exe 和 DLL。每个进程一个会话，UI 线程负责轮询和信令。Host 的单独送帧线程先于 PeerConnection 停止。适配层在 WebRTC 信令线程上注销观察者、移除接收端、关闭连接并释放工厂，最后停止信令线程和网络线程。异步 SDP 和统计回调只持有共享消息队列及状态。
 
 - VP8 源按行传入紧密排列的 BGRA。H.264 源用 `push_native` 交接 NV12 纹理槽，应用持有 D3D11 对象。原生帧的最后一个引用在任意线程调用 `release`，归还前禁止覆盖。应用先停止送帧再销毁连接，等待编解码队列退出后才释放回调上下文。
 - 编码队列调用 `FrH264::encode`。访问单元的内存由应用持有，适配层验证 SPS、PPS 和切片并在下次编码前复制。软件接收端把解码结果写入适配层分配的 I420 平面。异常在回调内转换成状态码。

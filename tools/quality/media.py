@@ -1,4 +1,5 @@
 """Generate, encode and validate the fixed offline quality trials."""
+from contextlib import nullcontext
 import csv
 import hashlib
 import json
@@ -109,19 +110,27 @@ def gpu_status():
         return {}
 
 
-def encode(host, folder, mode, bps, frames):
+def encode(host, folder, mode, bps, frames, *, fps=30, height=H):
     folder.mkdir()
     before = gpu_status()
-    subprocess.run([host, "--quality-encode", folder, mode, str(bps), str(len(frames))],
+    subprocess.run([host, "--quality-encode", folder, mode, str(bps), str(len(frames)), str(fps), str(height)],
                    check=True, timeout=300)
     write_json(folder / "load.json", {"before": before, "after": gpu_status()})
+    return inspect_encoded(folder, mode, bps, frames, fps=fps, height=height)
+
+
+def inspect_encoded(folder, mode, bps, frames, *, fps=30, height=H):
+    """Recheck the hardware settings and every AU, including after an interrupted run."""
+    source_bytes = len(frames) * (height * 16 // 9) * height * 3 // 2
+    if (folder.parent / "source.nv12").stat().st_size != source_bytes:
+        raise ValueError("Unexpected source size for this format")
     output = json.loads((folder / "video.json").read_text(encoding="utf-8"))
     config = output["encoder"]
     stream = folder / "video.h264"
-    expected = {"bitrate": bps, "input_format": "NV12", "fps": 30, "gop": 60,
+    expected = {"bitrate": bps, "input_format": "NV12", "fps": fps, "gop": 2 * fps,
                 "spatial_aq": mode == "aq", "aq_strength": 8 if mode == "aq" else 0,
                 "qp_map": mode in ("sobel", "oracle", "roi"), "h264": True, "high": True, "p3": True,
-                "vbv_bits": 2 * bps // 30}
+                "vbv_bits": 2 * bps // fps}
     if (any(config[k] != v for k, v in expected.items()) or output["cpu_frame_readbacks"]
             or output["submitted"] != len(frames) or output["emitted"] != len(frames)
             or output["overwritten"] or output["bytes"] != stream.stat().st_size):
@@ -133,7 +142,7 @@ def encode(host, folder, mode, bps, frames):
     for info, unit in zip(frames, units, strict=True):
         frame = info["frame"]
         if (int(unit["frame"]) != frame or int(unit["bytes"]) <= 0
-                or int(unit["idr"]) != int((frame - 1) % 60 == 0)):
+                or int(unit["idr"]) != int((frame - 1) % (2 * fps) == 0)):
             raise ValueError(f"Invalid access unit at {frame} in {folder}")
         if info["epoch"] == 0:
             continue
@@ -142,7 +151,7 @@ def encode(host, folder, mode, bps, frames):
             seconds.append(dict(second=second, category=info["category"], motion=info["motion"], bps=0))
         seconds[second]["bps"] += 8 * int(unit["bytes"])
         measured.append(int(unit["average_qp"]))
-    if sum(int(u["bytes"]) for u in units) != output["bytes"] or len(measured) != 30 * len(seconds):
+    if sum(int(u["bytes"]) for u in units) != output["bytes"] or len(measured) != fps * len(seconds):
         raise ValueError("Inconsistent NVENC byte totals or incomplete measurement window")
     write_csv(folder / "rates.csv", seconds)
     rates = [s["bps"] for s in seconds]
@@ -150,16 +159,34 @@ def encode(host, folder, mode, bps, frames):
                 mean_qp=sum(measured) / len(measured), video_sha256=digest(stream))
 
 
-def encode_trials(host, run, preset, frames, *, methods=None):
+def next_bitrate(aim, history):
+    """Bisect a bracket once proportional feedback crosses a rate-control step."""
+    bps, actual = history[-1]
+    low = max((b for b, r in history if r < aim), default=None)
+    high = min((b for b, r in history if r > aim), default=None)
+    if low and high and low < high:
+        return (low+high)//2
+    return min(8_000_000, max(500_000, round(bps * aim / actual)))
+
+
+def encode_trials(host, run, preset, frames, *, methods=None, rotation=3, resume=False, heights=None):
     """Feedback depends only on byte counts. Freeze each setting after its first trial."""
     root = run / "streams"
     names = variants(preset) if methods is None else methods
     trials, attempts = [], []
+    log = run / "attempts.csv"
+    completed = {}
+    if resume and log.exists():
+        with log.open(encoding="utf-8") as stream:
+            completed = {r["trial"]: r for r in csv.DictReader(stream)}
     for target in preset["targets_bps"]:
         settings = {}
+        calibration = preset.get("calibration")
+        aim = calibration["aim_bps"].get(str(target), target) if calibration else target
+        limit = calibration["attempts"] if calibration else 4
         for repeat in range(1, preset["trials"] + 1):
             order = list(names)
-            start = (repeat - 1) * 3 % len(order)
+            start = (repeat - 1) * rotation % len(order)
             for name in order[start:] + order[:start]:
                 mode, delta = names[name]
                 if delta:
@@ -168,22 +195,51 @@ def encode_trials(host, run, preset, frames, *, methods=None):
                     mask = np.fromfile(root / f"{mask_name}.mask", dtype=np.int8)
                     (mask * delta).tofile(root / f"{mode}.qp")
                 bps = settings.get(name, target)
+                profile = dict(fps=preset["fps"], height=heights[name]) if heights else {}
                 # Retain unsuccessful calibration streams, never select on OCR.
-                for attempt in range(1, 5):
+                history = []
+                for attempt in range(1, limit+1):
                     trial = f"{target//1000}k-{name}-r{repeat}-a{attempt}"
-                    print(f"  encode {trial} at {bps} bps", flush=True)
-                    metrics = encode(host, root / trial, mode, bps, frames)
+                    if profile:
+                        trial = f"{name}/{trial}"  # Each format has its own source.nv12.
+                    # Keep a partially written attempt for diagnosis.
+                    while resume and (root / trial).exists() and trial not in completed:
+                        trial += "-retry"
+                    if trial in completed:
+                        metrics = inspect_encoded(root / trial, mode, bps, frames, **profile)
+                        if any(str(value) != completed[trial][key] for key, value in metrics.items()):
+                            raise ValueError(f"Encoded trial changed: {trial}")
+                    else:
+                        print(f"  encode {trial} at {bps} bps", flush=True)
+                        metrics = encode(host, root / trial, mode, bps, frames, **profile)
                     actual = metrics["actual_bps"]
-                    adjusted = min(8_000_000, max(500_000, round(bps * target / actual)))
-                    keep = (repeat > 1 or abs(actual/target - 1) <= .012
-                            or attempt == 4 or bps == adjusted)
+                    history.append((bps, actual))
+                    if calibration:
+                        adjusted = next_bitrate(aim, history)
+                        stop = (abs(actual/aim - 1) <= calibration["tolerance"]
+                                or adjusted in {b for b, _ in history})
+                    else:
+                        adjusted = min(8_000_000, max(500_000, round(bps * target / actual)))
+                        stop = abs(actual/target - 1) <= .012 or bps == adjusted
+                    keep = repeat > 1 or stop or attempt == limit
                     entry = dict(trial=trial, target=target, repeat=repeat, method=name, mode=mode,
                                  delta=delta, **metrics)
-                    attempts.append(dict(**entry, selected=int(keep)))
-                    write_csv(run / "attempts.csv", attempts)
+                    attempts.append(dict(**entry, selected=0))
+                    if keep:
+                        if calibration:
+                            # The last probe can be farther away than an earlier one.
+                            index = min(range(attempt), key=lambda i: abs(history[i][1]-aim))
+                            entry = attempts[-attempt+index].copy()
+                            del entry["selected"]
+                            attempts[-attempt+index]["selected"] = 1
+                        else:
+                            attempts[-1]["selected"] = 1
+                    if trial not in completed:
+                        write_csv(log.with_suffix(".tmp"), attempts)
+                        log.with_suffix(".tmp").replace(log)
                     print(f"    {actual/1e6:.4f} Mbps" + ("" if keep else " (retune)"), flush=True)
                     if keep:
-                        settings[name] = bps
+                        settings[name] = entry.get("encoder_bps", bps)
                         trials.append(entry)
                         break
                     bps = adjusted
@@ -191,13 +247,27 @@ def encode_trials(host, run, preset, frames, *, methods=None):
     return trials
 
 
-def decode(ffmpeg, folder, preset, frames, samples):
+def sample_selector(samples):
+    # A flat sum of 380 comparisons exceeds FFmpeg's expression depth.
+    # Limit both the number of terms per group and the depth of the sum.
+    terms = [f"eq(n,{row['frame'] - 1})" for row in samples]
+    if not terms:
+        raise ValueError("An explicit sample schedule must contain a frame")
+    while len(terms) > 1:
+        terms = ["(" + "+".join(terms[i:i+16]) + ")" for i in range(0, len(terms), 16)]
+    return terms[0]
+
+
+def decode(ffmpeg, folder, preset, frames, samples, *, explicit=False, height=H):
     """Decode every frame. Save only pixel IDs plus the predetermined full-size Y samples."""
-    period, positions = sample_schedule(preset)
     fps = preset["fps"]
     warm = preset["warmup_seconds"] * fps
-    pos = f"mod(n-{warm},{period})"
-    select = "+".join(f"eq({pos},{p})" for p in positions)
+    if explicit:
+        select = sample_selector(samples)
+    else:
+        period, positions = sample_schedule(preset)
+        pos = f"mod(n-{warm},{period})"
+        select = "+".join(f"eq({pos},{p})" for p in positions)
     graph = ("[0:v]extractplanes=y,split=2[all][pick];[all]crop=288:8:0:0[markers];"
              f"[pick]select='gte(n,{warm})*({select})'[sample]")
     strips, planes = folder / "markers.y", folder / "sample.y"
@@ -208,15 +278,23 @@ def decode(ffmpeg, folder, preset, frames, samples):
                    check=True, timeout=300)
     markers = np.fromfile(strips, np.uint8).reshape(-1, 8, 288)
     verify_frames(markers, [row["epoch"] for row in frames])
-    if planes.stat().st_size != W * H * len(samples):
+    width = height * 16 // 9
+    if planes.stat().st_size != width * height * len(samples):
         raise ValueError(f"Incomplete sampled frames in {folder}")
     ids = []
-    with planes.open("rb") as stream:
+    scaled = folder / "scaled.y"
+    with planes.open("rb") as stream, (scaled.open("wb") if height != H else nullcontext()) as dest:
         for info in samples:
-            y = np.fromfile(stream, np.uint8, count=W*H).reshape(H, W)
+            y = np.fromfile(stream, np.uint8, count=width*height).reshape(height, width)
             if not np.array_equal(y[:8, :288], markers[info["frame"] - 1]):
                 raise ValueError(f"Sample does not match decoded frame {info['frame']}")
+            # Read the native marker before any resampling. The OCR boxes are
+            # in 1080p canvas coordinates for every profile.
+            if dest:
+                dest.write(cv2.resize(y, (W, H), interpolation=cv2.INTER_CUBIC))
             ids.append(info["frame"])
+    if height != H:
+        scaled.replace(planes)
     result = dict(decoded=len(markers), samples=len(ids), marker_sha256=digest(strips),
                   sample_sha256=digest(planes))
     write_json(folder / "decode.json", result)
