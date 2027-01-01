@@ -223,6 +223,7 @@ struct Report {
     unsigned fps;
     fs::path plan;
     roi::Mode aiMode;
+    unsigned replayBudget, vbvFrames;
     ReadTotals reads{};
     unsigned presented = 0, stale = 0;
     unsigned poolDrops = 0, changes = 0, outstanding = 0;
@@ -443,7 +444,8 @@ private:
                     trace.open(r.directory, r.host);
                 if (r.host) {
                     media.emplace(r.directory, r.fps, r.hardware,
-                                  RtcH264::AiOptions{r.plan, r.aiMode, r.snapshot || r.aiMode == roi::Mode::test});
+                                  RtcH264::AiOptions{r.plan, r.aiMode, r.snapshot || r.aiMode == roi::Mode::test,
+                                                     r.vbvFrames});
                     callbacks = media->callbacks();
                 } else {
                     if (r.hardware) {
@@ -583,6 +585,7 @@ private:
             if (!r.host && status.paused)
                 progress.pause(now);
             status.budget_bps = budget;
+            status.replay = r.replayBudget != 0;
             status.applied_bps = current.applied_bps;
             status.idrs = current.idrs;
             status.encoded = current.codec_frames;
@@ -679,7 +682,8 @@ private:
                 if (!api.set_budget(peer.get(), status.paused ? budget : 0))
                     return false;
             } else {
-                budget = command == '1' ? FR_MAX_BPS : command == '2' ? 2'000'000 : 4'000'000;
+                const auto reading = r.replayBudget ? r.replayBudget : 2'000'000u;
+                budget = command == '1' ? FR_MAX_BPS : command == '2' ? reading : 4'000'000;
                 if (!status.paused && !api.set_budget(peer.get(), budget))
                     return false;
             }
@@ -694,6 +698,7 @@ private:
     {
         if (receiver) {
             r.outstanding = receiver->in_use();
+            r.poolDrops = receiver->dropped();
             if (const auto returned = trace.first_returned())
                 r.firstPresent = returned - r.start;
             if (const auto gpu = panel.native_device())
@@ -835,7 +840,7 @@ const char* connect(Report& report, RtcPanel& panel, std::wstring_view name)
 
 } // namespace
 
-int run_rtc(int argc, wchar_t** argv, RtcReceiverFactory createReceiver, RtcCapture capture)
+int run_rtc(int argc, wchar_t** argv, RtcReceiverFactory createReceiver, RtcCapture capture, unsigned replayBudget)
 {
     const auto entry = now_us();
     const bool host = !createReceiver;
@@ -844,25 +849,28 @@ int run_rtc(int argc, wchar_t** argv, RtcReceiverFactory createReceiver, RtcCapt
     const int dirIndex = hardware ? 4 : 3;
     const std::wstring_view rate = hardware && argc >= 4 ? argv[3] : L"30";
     const std::wstring_view last = argc > dirIndex ? argv[argc - 1] : L"";
+    const bool singleVbv = last == L"--lab-vbv-one";
     const auto aiMode = last == L"--ai-test" ? roi::Mode::test :
                         last == L"--observe" ? roi::Mode::observe :
                         last == L"--half-rate" ? roi::Mode::half_rate : roi::Mode::apply;
-    if (aiMode != roi::Mode::apply)
+    if (aiMode != roi::Mode::apply || singleVbv)
         --argc;
     const bool ai = argc >= dirIndex + 2 && std::wstring_view(argv[argc - 2]) == L"--ai";
     const wchar_t* plan = ai ? argv[argc - 1] : L"";
     if (ai)
         argc -= 2;
     if ((ai && (!host || !hardware || !*plan)) || (aiMode != roi::Mode::apply && (!ai || argc <= dirIndex)) ||
+        (singleVbv && (!ai || rate != L"60" || argc <= dirIndex)) ||
         (argc > dirIndex && std::wstring_view(argv[dirIndex]).starts_with(L"--")) ||
         argc < dirIndex || argc > dirIndex + 2 || (rate != L"30" && rate != L"60") ||
         (argc == dirIndex + 2 && std::wstring_view(argv[dirIndex + 1]) != L"--snapshot")) {
-        std::puts("Host|Viewer --rtc[-h264] NAME [DIRECTORY [--snapshot]] | --rtc-gpu NAME 30|60 [DIRECTORY [--snapshot]] [Host: --ai PLAN [--ai-test|--observe|--half-rate]]");
+        std::puts("Host|Viewer --rtc[-h264] NAME [DIRECTORY [--snapshot]] | --rtc-gpu NAME 30|60 [DIRECTORY [--snapshot]] [Host: --ai PLAN [--ai-test|--observe|--half-rate|--lab-vbv-one]]");
         return 2;
     }
     try {
         Report report{host, argc > dirIndex ? argv[dirIndex] : L"", argc == dirIndex + 2, h264,
-                      createReceiver, hardware ? capture : nullptr, hardware, rate == L"60" ? 60u : 30u, plan, aiMode};
+                      createReceiver, hardware ? capture : nullptr, hardware, rate == L"60" ? 60u : 30u, plan, aiMode,
+                      replayBudget, singleVbv ? 1u : 2u};
         if (argc > dirIndex && !fs::is_directory(report.directory))
             throw std::invalid_argument("Missing output directory");
         if (hardware && !report.directory.empty())

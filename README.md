@@ -2,9 +2,11 @@
 
 Windows 低延迟远程桌面原型，首版在一台电脑上用两个进程演示。Host 只采集自绘的测试画布，经 NVENC 编码和 WebRTC 回环发送。Viewer 用 D3D11VA 解码。Host 授权后，Viewer 可以操作画布，控制范围不延伸到其他应用。
 
-[**观看 90 秒演示**](docs/media/fluxstream-demo.mp4) · [**第 15 周原图 OCR 校准**](docs/week-15.md) · [**第 14 周故障处理与重连**](docs/week-14.md) · [**第 13 周首帧实测**](docs/week-13.md) · [**第 12 周实测与复现**](docs/week-12.md) · [**30 分钟报告**](docs/samples/soak.html) · [**文字画质报告**](docs/samples/quality-final.html)
+[**观看 90 秒演示**](docs/media/fluxstream-demo.mp4) · [**第 16 周码率配对与阶跃**](docs/week-16.md) · [**第 15 周原图 OCR 校准**](docs/week-15.md) · [**第 14 周故障处理与重连**](docs/week-14.md) · [**第 13 周首帧实测**](docs/week-13.md) · [**第 12 周实测与复现**](docs/week-12.md) · [**30 分钟报告**](docs/samples/soak.html) · [**文字画质报告**](docs/samples/quality-final.html)
 
 [![FluxStream 本机双窗口演示，点击查看视频](docs/images/demo-preview.png)](docs/media/fluxstream-demo.mp4)
+
+**第 16 周验证了码率配对和切换。** 按编码字节校准后，三轮都达到 2 Mbps 的配对要求，最大组间差 2.599%。共同呈现的采样只有 347/380（91.32%），低于 98% 门槛，尚不能判断同码率下 AI 是否更清晰。默认设置降至 2 Mbps 后仅 1/3 轮按时稳定，继续保留手动档位。另修复了 Viewer 输出纹理槽满时误报解码失败的问题。[实测与复现](docs/week-16.md) · [逐秒阶跃图](docs/images/reading-steps.png) · [文档回放图](docs/images/reading-rates.png)。
 
 **第 15 周修正开发集原图识别基线。** 在 4,960 行合成文字上，按图像空白分段后，原图字符错误率从 5.046% 降到 1.052%，四类均低于 6%。代码误加空格的问题仍在。验收集仅核对清单与指纹，尚未评价新一轮压缩画质。[同帧结果与限制](docs/week-15.md) · [盲读样例](docs/images/reference-blind.png)。
 
@@ -148,6 +150,15 @@ Viewer 等待 Host 最长约 10 秒。任意一端按 `Esc` 或关闭窗口后�
 ```
 
 打开 `runs/w09/report/errors.png` 对照误检和漏检。需要在 2 Mbps 码流上选面积上限和 ΔQP 时，继续运行[离线 NVENC 实验](ml/README.md#在实际码流上选参)。第 11 周的测试集现已转为回归集。
+
+### 第 16 周文档码率与画布阶跃
+
+```powershell
+$env:FLUXSTREAM_PYTHON = (Resolve-Path $py).Path
+pwsh -NoProfile -File tools/lab.ps1 -Case reading-replay
+```
+
+使用启用 RTC、TensorRT 的 Release 构建和已验证的本机引擎。预留约 20 GiB 和 70 分钟。脚本分别运行 1080p30 合成文档回放与 1080p60 WGC 画布阶跃。打开 `runs/<run_id>/report.md` 核对每轮的上限、分配、编码目标、实际输出和 RTP 载荷。[配置与复算](ml/README.md#第-16-周开发集码率对照) · [逐秒数据与结论](docs/week-16.md)。
 
 ### 第 15 周开发集原图检查
 

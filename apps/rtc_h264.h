@@ -20,6 +20,7 @@ public:
         std::filesystem::path plan;
         roi::Mode mode;
         bool record;
+        unsigned vbvFrames;
     };
     RtcH264(const std::filesystem::path& directory, unsigned fps, bool hardware, const AiOptions& options);
     struct CaptureTime { Micros draw = 0, wgc = 0, capture = 0; roi::View view; };

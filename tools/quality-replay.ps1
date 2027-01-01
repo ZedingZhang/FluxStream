@@ -1,10 +1,12 @@
 # The diagnostic Host substitutes a fixed synthetic source for WGC. Its AI
 # recording contains the exact encoded access units sent in both conditions.
-function Start-ReplayTrial([string]$Dir, [string]$Mode) {
+function Start-ReplayTrial([string]$Dir, [string]$Mode, [int]$Budget = 2000000, [switch]$Reading) {
     $options = @('--rtc-gpu', [guid]::NewGuid().ToString('N'), 30, $Dir)
+    $hostOptions = $options + @('--snapshot', '--ai', $plan)
+    if ($Reading) { $hostOptions += @('--budget-bps', $Budget) }
     $sender = $receiver = $null
     try {
-        $sender = New-VideoProcess $replayExe ($options + @('--snapshot', '--ai', $plan))
+        $sender = New-VideoProcess $replayExe $hostOptions
         $receiver = New-VideoProcess $viewerExe $options
         $deadline = (Get-GpuTimeUs) + 25000000
         while (!(Test-Path "$Dir/host.ready") -or !(Test-Path "$Dir/viewer.ready")) {
@@ -16,7 +18,7 @@ function Start-ReplayTrial([string]$Dir, [string]$Mode) {
         $null = Read-RtcReport $Dir viewer live -GpuFps 30
         Send-RateKey $sender 50
         $deadline = (Get-GpuTimeUs) + 2500000
-        while (!(Select-String -LiteralPath "$Dir/host-commands.csv" -SimpleMatch ',budget,2000000' -Quiet)) {
+        while (!(Select-String -LiteralPath "$Dir/host-commands.csv" -Pattern ",budget,$Budget$" -Quiet)) {
             Assert-VideoRunning $sender $receiver
             if ((Get-GpuTimeUs) -gt $deadline) { throw 'Replay budget command not applied' }
             Start-Sleep -Milliseconds 20
@@ -43,14 +45,18 @@ function Start-ReplayTrial([string]$Dir, [string]$Mode) {
         $expected = if ($Mode -eq 'off') { 'start,budget,toggle_ai' } else { 'start,budget' }
         if (($commands.event -join ',') -ne $expected) { throw 'Unexpected replay commands' }
         # Publish the resume marker only after the complete shutdown record is on disk.
-        [ordered]@{ mode = $Mode; presented = $rx.presented } |
+        [ordered]@{ mode = $Mode; presented = $rx.presented; budget_bps = $Budget } |
             ConvertTo-Json | Set-Content -LiteralPath "$Dir/finished.tmp" -Encoding utf8
         Rename-Item -LiteralPath "$Dir/finished.tmp" -NewName 'finished.json'
     } finally {
-        foreach ($child in $receiver, $sender) {
-            if ($child -and $child.process) {
-                if (!$child.process.HasExited) { $child.process.Kill(); $null = $child.process.WaitForExit(5000) }
-                $child.process.Dispose()
+        if ($Reading) {
+            Complete-GpuTrial $Dir $sender $receiver
+        } else {
+            foreach ($child in $receiver, $sender) {
+                if ($child -and $child.process) {
+                    if (!$child.process.HasExited) { $child.process.Kill(); $null = $child.process.WaitForExit(5000) }
+                    $child.process.Dispose()
+                }
             }
         }
     }

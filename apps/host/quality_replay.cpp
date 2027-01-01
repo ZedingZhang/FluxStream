@@ -1,4 +1,5 @@
 #include "rtc_session.h"
+#include "flux_rtc.h"
 #include "roi/motion.h"
 #include "roi/stream.h"
 #include "session/wakeup.h"
@@ -23,7 +24,7 @@ void replay(const Device& gpu, unsigned fps, std::stop_token stop, roi::Stream& 
     const auto root = std::filesystem::canonical(directory).parent_path().parent_path();
     const auto path = root / "quality/streams/source.nv12";
     if (std::filesystem::file_size(path) != 1ULL * frames * pixels * 3 / 2)
-        throw std::runtime_error("Expected the complete 4500-frame W11 NV12 tape");
+        throw std::runtime_error("Expected the complete 4500-frame NV12 tape");
     std::ifstream tape;
     tape.exceptions(std::ios::badbit | std::ios::failbit);
     tape.open(path, std::ios::binary);
@@ -100,11 +101,25 @@ void replay(const Device& gpu, unsigned fps, std::stop_token stop, roi::Stream& 
 
 int wmain(int argc, wchar_t** argv)
 {
-    if (argc != 8 || std::wstring_view(argv[1]) != L"--rtc-gpu" || std::wstring_view(argv[3]) != L"30" ||
+    // Only this diagnostic executable can override the reading key's cap.
+    // The normal sender still negotiates it through WebRTC SetParameters.
+    unsigned budget = 2'000'000;
+    if (argc == 10 && std::wstring_view(argv[8]) == L"--budget-bps") {
+        budget = 0;
+        for (const wchar_t digit : std::wstring_view(argv[9])) {
+            if (digit < L'0' || digit > L'9')
+                return 2;
+            budget = budget * 10 + (digit - L'0');
+            if (budget > FR_MAX_BPS)
+                return 2;
+        }
+        argc -= 2;
+    }
+    if (argc != 8 || budget < 500'000 || std::wstring_view(argv[1]) != L"--rtc-gpu" || std::wstring_view(argv[3]) != L"30" ||
         std::wstring_view(argv[5]) != L"--snapshot" || std::wstring_view(argv[6]) != L"--ai") {
-        std::puts("quality_replay --rtc-gpu NAME 30 DIR --snapshot --ai PLAN");
+        std::puts("quality_replay --rtc-gpu NAME 30 DIR --snapshot --ai PLAN [--budget-bps N]");
         return 2;
     }
     flux::directory = argv[4];
-    return flux::run_rtc(argc, argv, nullptr, &flux::replay);
+    return flux::run_rtc(argc, argv, nullptr, &flux::replay, budget);
 }

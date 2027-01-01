@@ -135,3 +135,40 @@ pwsh -NoProfile -File tools/lab.ps1 -Case reference-check
 ```
 
 清单或字体不匹配时请先核对文件与版本。保留原指纹和失败记录，避免重写已冻结的数据。[W15 记录](../docs/week-15.md)给出了同环境复测结果和误读样例。
+
+## 第 16 周开发集码率对照
+
+先按前文导出并验证本机 TensorRT 引擎，保留 W15 锁定的字体和 Python 环境。使用 Windows x64、PowerShell 7.2 及以上版本，在仓库根目录执行。需要支持 H.264 动态码率、QP 图、WGC 和 D3D11VA 的显卡。
+
+```powershell
+$env:FLUXSTREAM_PYTHON = (Resolve-Path $py).Path
+cmake --preset win-release -DFLUXSTREAM_RTC=ON -DFLUXSTREAM_TENSORRT=ON
+cmake --build --preset win-release --parallel 4
+pwsh -NoProfile -File tools/lab.ps1 -Case reading-replay
+```
+
+请为一次完整运行预留约 20 GiB 磁盘空间和 70 分钟。实验串行开启独立双进程，在自绘画布或合成文档窗口运行。让窗口保持可见，避免按下码率、授权和 AI 开关。若监测到显卡异常，脚本保存两端记录并停止本批，先检查桌面和驱动状态，再决定是否另开独立批次。
+
+- `quality/` 保存固定的 4,500 帧开发集输入和摘要。只使用主集 300 份静态布局与 4 段连续滚动，不对封存集执行识别或编码。
+- `steps/` 保留两种 VBV 设置各三次 1080p60 硬解会话，每次 30 秒预热、120 秒基线，再各保持 2 和 4 Mbps 至少 8 秒。普通 Host 的 8、2、4 Mbps 档和两帧 VBV 保持默认。仅用于实验的 `--lab-vbv-one` 要求 `--rtc-gpu`、60 fps、日志目录和 `--ai PLAN`。
+- `fixed/` 固定 2 Mbps，`calibration/` 存额外尝试。两组各自的首轮固定结果作为第一次观测，各最多四次。校准只用通过完整性检查的编码字节，不读取 OCR 分数。锁定 `settings.json` 后在 `matched/` 独立运行三轮。只有 `quality_replay.exe` 接受额外的 `--budget-bps`，合法范围 500,000–8,000,000。WebRTC 分配始终约束编码目标。
+- 采集结束后用固定版本的 FFmpeg 软件解码，在 `marker-check.csv` 中核对图像编号与校验码。脚本会在缺少本机 FFmpeg 时运行 `tools/setup-video.ps1`。`missing-samples.csv` 标出缺失采样及其是否已有编码记录，不用替代帧补齐。`reading.json` 的 `surfaces` 分列两端纹理槽全满次数和过时画面丢弃次数，统计整个会话。
+- 查看 `report.md`、`reading.json` 和两张逐秒图。各组的 `common.csv` 列出六次都呈现的内容编号，`sample=1` 标记 W15 主集采样。码率包括未呈现帧的编码成本。各段 RTP 载荷取完整报告间隔，不能与逐秒编码字节直接相加。
+- `rate-step` 使用软件解码，只验证基础控制和关键帧。正式阶跃以 `reading-replay` 为准。若中途失败，检查运行目录中的 `failure.json`、阶段日志和对应会话的 `health.json`。原生程序或引擎改变后需要新建实验。
+
+在同一构建下可从保留的完整运行目录复算。命令不启动视频进程，也不重新选择码率。
+
+```powershell
+& $py -B -X utf8 -m ml.reading_replay "runs/<run_id>" report
+```
+
+可用已保存的 30 fps 合成文档码流单独检查 Viewer 输出槽。使用同一构建的 Viewer 和桥接 DLL，启用 `BUILD_TESTING` 后执行。此测试需要 D3D11VA，独立于默认的 CPU 解码器单元测试。
+
+```powershell
+cmake --build --preset win-release --target decoder_pressure_tests
+.\out\build\win-release\decoder_pressure_tests.exe "runs/<run_id>/fixed/off-1/ai.h264"
+```
+
+程序取码流开头的六帧，先连续解码，再占住四个输出槽，检查第 5 帧只解码、不覆盖任何旧纹理。释放一个槽后，第 6 帧必须是与连续解码逐像素一致的预测帧。测试会回读图像做比较，普通实时链路不增加整帧回读。
+
+[第 16 周实测与判定规则](../docs/week-16.md)

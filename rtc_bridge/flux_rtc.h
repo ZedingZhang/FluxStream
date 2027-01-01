@@ -53,7 +53,9 @@ typedef struct FrDecoded {
 } FrDecoded;
 
 // encode returns 1 on success, 0 on codec failure or FR_REPORT_IO.
-enum { FR_REPORT_IO = -1 };
+// decode_native may also consume a valid AU without transferring a slot
+// when the presentation pool is full. No release is due in that case.
+enum { FR_REPORT_IO = -1, FR_DECODE_NO_OUTPUT = 2 };
 
 // Context lives until destroy() returns. Callbacks run on WebRTC's codec
 // queues. release may run on any thread. Exceptions must stay in the app.

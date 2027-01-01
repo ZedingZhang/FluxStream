@@ -36,6 +36,7 @@ pwsh -NoProfile -File tools/lab.ps1 -Case rtc-smoke
 - VP8 源按行传入紧密排列的 BGRA。H.264 源用 `push_native` 交接 NV12 纹理槽，应用持有 D3D11 对象。原生帧的最后一个引用在任意线程调用 `release`，归还前禁止覆盖。应用先停止送帧再销毁连接，等待编解码队列退出后才释放回调上下文。
 - 编码队列调用 `FrH264::encode`。访问单元的内存由应用持有，适配层验证 SPS、PPS 和切片并在下次编码前复制。软件接收端把解码结果写入适配层分配的 I420 平面。异常在回调内转换成状态码。
 - 硬件接收端的 `decode_native` 将解码器的 NV12 数组切片转换至独立的 BGRA 槽，`kNative` 帧带着纹理、槽号和计时记录进入 VideoSink。接收线程只保留最新帧并唤醒 UI。`pull_native` 返回的纹理有效至下次拉取或销毁连接。UI 在此之前复制到本地 GPU 纹理供窗口重绘，最后一个引用调用 `release_native`。硬件模式遇到隐式 I420 转换或缩放即报错。
+- W16 在接收端的四个输出槽全部占用时，继续解码本帧以更新 H.264 参考图像，跳过颜色转换和提交。`FR_DECODE_NO_OUTPUT` 对应 `WEBRTC_VIDEO_CODEC_NO_OUTPUT`，不产生新租约。真实解码和设备错误仍会中止。`viewer.json` 的 `pool_drops` 统计由此跳过的帧，`stale_surfaces` 单独统计取得纹理后的过时丢弃。必须使用同一构建的 Viewer 和 `flux_rtc.dll`，旧版 DLL 会将新返回值当作解码错误。[实机验证](../docs/week-16.md)。
 - 1080p30 和 1080p60 分别使用 High Level 4.0 和 4.2，均为 `packetization-mode=1`。`SetRates` 分配与应用上限取较小值。暂停时停止提交 NVENC 并通过控制通道发送 `hold`，恢复时发送 `play` 并强制 IDR。显式请求经发送器 `GenerateKeyFrame` 到达编码器。
 
 ### 画布输入

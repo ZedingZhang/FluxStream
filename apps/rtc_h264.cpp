@@ -15,7 +15,8 @@ RtcH264::RtcH264(const std::filesystem::path& directory, unsigned fps, bool hard
     startup::device("device_created", gpu_.device.Get());
     ai_.configure(options.plan, directory, options.mode);
     EncoderConfig config{.width = FR_WIDTH, .height = FR_HEIGHT, .bitrate = bitrate_, .fps = fps_,
-                         .qpMap = ai_.qp_map_enabled(), .level = fps_ == 60 ? 42u : 40u};
+                         .qpMap = ai_.qp_map_enabled(), .level = fps_ == 60 ? 42u : 40u,
+                         .vbvFrames = options.vbvFrames};
     try {
         encoder_.emplace(gpu_, config);
     } catch (const QpMapRejected&) {

@@ -19,7 +19,7 @@ struct RtcStatus {
     bool pair = false, channel = false, control = false;
     unsigned frames = 0, first_ms = 0;
     unsigned budget_bps = 0, applied_bps = 0, idrs = 0, encoded = 0, readbacks = 0;
-    bool paused = false;
+    bool paused = false, replay = false;
     roi::Status ai = roi::Status::absent;
     unsigned epoch = 0, response = 0, keys = 0, latency_ms = 0;
     bool dragging = false;

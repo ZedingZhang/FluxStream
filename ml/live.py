@@ -130,18 +130,26 @@ def transport(sender, receiver, start, end):
                 nacks=delta(rx, "nack_count"), plis=delta(rx, "pli_count"))
 
 
+def validate_targets(encoded) -> None:
+    """NVENC starts at 8 Mbps. Its target changes only with the effective cap."""
+    if not encoded:
+        raise ValueError("Missing NVENC frames")
+    previous = 8_000_000
+    for row in encoded:
+        target = row["target_bps"]
+        if (not 0 < target == min(row["allocation_bps"], row["budget_bps"])
+                or row["reconfigured"] != int(target != previous)):
+            raise ValueError("Invalid NVENC target or reconfiguration")
+        previous = target
+
+
 def budget_steps(commands, encoded, shown, tx, rx, end):
     """Observe 7 full seconds before/after each key. Budget changes are not link impairments."""
     changes = commands[1:]
     if ([(c["event"], c["budget_bps"]) for c in changes] != [("budget", 2000000), ("budget", 4000000)]
             or changes[0]["time_us"] < end or changes[1]["time_us"]-changes[0]["time_us"] < 7000000):
         raise ValueError("Missing 8 to 2 to 4 Mbps sequence")
-    applied = 8000000
-    for frame in encoded:
-        if (frame["target_bps"] != min(frame["budget_bps"], frame["allocation_bps"])
-                or frame["target_bps"] <= 0 or frame["reconfigured"] != int(applied != frame["target_bps"])):
-            raise ValueError("Invalid NVENC target or reconfiguration")
-        applied = frame["target_bps"]
+    validate_targets(encoded)
     steady = []
     for i, cmd in enumerate([dict(time_us=end-7000000, budget_bps=8000000), *changes]):
         start, target = cmd["time_us"], cmd["budget_bps"]

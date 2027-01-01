@@ -446,9 +446,12 @@ struct RtcPanel::Impl {
             const float cy = (header + bottom) * .5f - (gpuFps ? 20 : 0);
             const float margin = w * .075f;
             text(margin, w, cy - 104, gpuFps == 60 ? L"发送端  /  H.264 High 4.2" : L"发送端  /  H.264 High 4.0", title, ink);
-            text(margin, w - margin, cy - 104, std::format(L"码率上限  {} Mbps", status.budget_bps / 1'000'000),
-                 value, blue, DWRITE_TEXT_ALIGNMENT_TRAILING);
-            text(margin, w, cy - 69, gpuFps ? L"WGC  →  NV12  →  NVENC  →  WebRTC" : L"D3D11  →  NV12  →  NVENC  →  WebRTC", value, muted);
+            const auto cap = status.budget_bps % 1'000'000 ?
+                std::format(L"码率上限  {:.3f} Mbps", status.budget_bps / 1e6) :
+                std::format(L"码率上限  {} Mbps", status.budget_bps / 1'000'000);
+            text(margin, w - margin, cy - 104, cap, value, blue, DWRITE_TEXT_ALIGNMENT_TRAILING);
+            const auto source = status.replay ? L"文档回放" : gpuFps ? L"WGC" : L"D3D11";
+            text(margin, w, cy - 69, std::format(L"{}  →  NV12  →  NVENC  →  WebRTC", source), value, muted);
             if (status.ai != roi::Status::absent) {
                 const bool unavailable = status.ai == roi::Status::unavailable;
                 const auto note = unavailable ? (status.paused ? L"文字增强不可用 · 视频已暂停" : L"文字增强不可用 · 普通视频可用") :
@@ -470,7 +473,8 @@ struct RtcPanel::Impl {
             metric(margin + column, L"编码完成", std::to_wstring(status.encoded), ink);
             metric(margin + column * 2, L"IDR 关键帧", std::to_wstring(status.idrs), blue);
             metric(margin + column * 3, L"转为 I420", std::to_wstring(status.readbacks), status.readbacks ? amber : mint);
-            text(margin, w, cy + 84, L"1 / 2 / 3   切换 8 / 2 / 4 Mbps      R   请求关键帧      空格   暂停或恢复", value, muted);
+            text(margin, w, cy + 84, status.replay ? L"自动回放中，请勿切换码率或文字增强" :
+                 L"1 / 2 / 3   切换 8 / 2 / 4 Mbps      R   请求关键帧      空格   暂停或恢复", value, muted);
             if (gpuFps && !status.paused) {
                 const float y = cy + 128;
                 const Color accent = status.epoch ? amber : mint;

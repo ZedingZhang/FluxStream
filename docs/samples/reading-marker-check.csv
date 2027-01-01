@@ -1,0 +1,13 @@
+series,mode,repeat,verified_markers,presented_session,rtp_offset_outliers,encoded_not_presented,missing_samples,missing_not_encoded
+fixed,off,1,4675,4511,0,113,17,2
+fixed,apply,1,4690,4553,0,104,15,0
+fixed,apply,2,4683,4515,0,124,18,0
+fixed,off,2,4692,4547,0,98,14,2
+fixed,off,3,4695,4578,0,87,15,0
+fixed,apply,3,4694,4573,0,94,14,0
+matched,off,1,4697,4603,0,64,11,0
+matched,apply,1,4696,4581,0,82,9,0
+matched,apply,2,4695,4551,0,107,17,0
+matched,off,2,4697,4600,0,71,10,0
+matched,off,3,4698,4693,0,0,0,0
+matched,apply,3,4698,4691,0,1,0,0

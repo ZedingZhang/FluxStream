@@ -89,6 +89,7 @@ struct Receiver final : DecodedImageCallback {
     scoped_refptr<VideoFrameBuffer> surface;
     unsigned leases = 0, releases = 0;
     bool fail = false;
+    bool busy = false;
 
     int32_t Decoded(VideoFrame& frame) override
     {
@@ -100,7 +101,10 @@ struct Receiver final : DecodedImageCallback {
     static int decode(void* ctx, const uint8_t*, uint32_t size, uint32_t rtp, int key, FrDecoded* out)
     {
         auto& self = *static_cast<Receiver*>(ctx);
-        CHECK(key && size == idr.size() && rtp == 0xfffffffeu && !self.leases);
+        CHECK(key && size == idr.size() && rtp == 0xfffffffeu);
+        if (self.busy)
+            return FR_DECODE_NO_OUTPUT;
+        CHECK(!self.leases);
         if (self.fail)
             return 0;
         ++self.leases;
@@ -153,17 +157,27 @@ void hardware_receiver(uint32_t fps)
         const auto* text = stream->failure.load();
         return std::string_view(text ? text : "");
     };
+    // An occupied presentation pool must neither invalidate an outstanding
+    // lease nor turn a successfully consumed picture into a decoder failure.
+    receiver.busy = true;
+    CHECK(decoder->Decode(image, 0) == WEBRTC_VIDEO_CODEC_NO_OUTPUT);
+    CHECK(failure().empty() && !receiver.surface && receiver.leases == 1 && !receiver.releases);
+    CHECK(stream->frames == 2 && stream->idrs == 2);
+    receiver.busy = false;
     CHECK(!held->ToI420() && stream->reads == 1 && failure() == "unexpected_i420");
     CHECK(!held->Scale(640, 360) && stream->scaled == 1 && failure() == "unexpected_scale");
     held = nullptr;
     CHECK(!receiver.leases && receiver.releases == 1);
+    CHECK(decoder->Decode(image, 0) == WEBRTC_VIDEO_CODEC_OK && receiver.surface);
+    receiver.surface = nullptr;
+    CHECK(receiver.releases == 2 && !receiver.leases);
     receiver.fail = true;
     CHECK(decoder->Decode(image, 0) == WEBRTC_VIDEO_CODEC_ERROR);
     CHECK(failure() == "d3d11va_decode_failed");
     image.SetEncodedData(EncodedImageBuffer::Create(wrong.data(), wrong.size()));
     CHECK(decoder->Decode(image, 0) == WEBRTC_VIDEO_CODEC_ERROR);
     CHECK(failure() == "h264_invalid_input" && !receiver.surface);
-    CHECK(receiver.releases == 1 && stream->frames == 1);
+    CHECK(receiver.releases == 2 && stream->frames == 3);
     CHECK(decoder->Release() == WEBRTC_VIDEO_CODEC_OK);
 }
 

@@ -12,6 +12,7 @@ public:
     virtual ~RtcReceiver() = default;
     virtual FrH264 callbacks() = 0;
     virtual unsigned in_use() const = 0;
+    virtual unsigned dropped() const { return 0; }
 };
 
 std::unique_ptr<RtcReceiver> make_rtc_receiver(const Device* gpu, unsigned fps, HANDLE ready);

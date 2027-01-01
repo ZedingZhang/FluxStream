@@ -37,6 +37,8 @@ class HardwareReceiver final : public RtcReceiver {
 public:
     HardwareReceiver(const Device& gpu, unsigned fps, HANDLE ready) : gpu_(gpu), fps_(fps), ready_(ready) {}
 
+    unsigned dropped() const override { return dropped_.load(); }
+
     unsigned in_use() const override
     {
         unsigned count = 0;
@@ -65,42 +67,56 @@ public:
 private:
     int decode(std::span<const uint8_t> data, uint32_t rtp, bool idr, FrDecoded& result) noexcept
     {
+        std::optional<unsigned> slot;
         try {
             result.received_us = now_us();
-        } catch (...) { return 0; }
-        // The decoder and video processor belong to the WebRTC decode queue.
-        // Their BGRA destinations stay leased through the sink and UI handoff.
-        for (unsigned i = 0; i < busy_.size(); ++i) {
-            if (busy_[i].exchange(true))
-                continue;
-            try {
-                if (!decoder_)
-                    decoder_.emplace(gpu_, FR_WIDTH, FR_HEIGHT, fps_);
-                const auto pts = static_cast<int64_t>(rtp) * 1'000'000 / 90'000;
-                result.texture = decoder_->decode(data, pts, idr, i);
-                result.converted_us = now_us();
-                result.decoded_us = decoder_->decoded_us();
-                result.slot = i;
-                result.slice = decoder_->slice();
-                result.array_size = decoder_->array_size();
-                return 1;
-            } catch (const winrt::hresult_error& error) {
-                startup::failure(decoder_ ? "d3d11va_convert" : "d3d11va_initialization",
-                                 error.code(), gpu_.device.Get());
-            } catch (...) {
-                // FFmpeg errors can hide a removed device behind AVERROR.
-                if (const auto hr = gpu_.device->GetDeviceRemovedReason(); FAILED(hr))
-                    startup::failure("decoder_device_removed", hr, gpu_.device.Get());
+            // The sink and UI may still own all four BGRA destinations.
+            // Never block the decode queue or overwrite an outstanding lease.
+            for (unsigned i = 0; i < busy_.size(); ++i) {
+                if (!busy_[i].exchange(true)) {
+                    slot = i;
+                    break;
+                }
             }
-            busy_[i] = false;
-            return 0;
+            if (!decoder_)
+                decoder_.emplace(gpu_, FR_WIDTH, FR_HEIGHT, fps_);
+            const auto pts = static_cast<int64_t>(rtp) * 1'000'000 / 90'000;
+            result.texture = decoder_->decode(data, pts, idr, slot);
+            if (!slot) {
+                if (const auto hr = gpu_.device->GetDeviceRemovedReason(); FAILED(hr)) {
+                    startup::failure("decoder_device_removed", hr, gpu_.device.Get());
+                    return 0;
+                }
+                if (++dropped_ == 1)
+                    startup::mark("decoder_pool_full");
+                return FR_DECODE_NO_OUTPUT;
+            }
+            result.converted_us = now_us();
+            result.decoded_us = decoder_->decoded_us();
+            result.slot = *slot;
+            result.slice = decoder_->slice();
+            result.array_size = decoder_->array_size();
+            return 1;
+        } catch (const winrt::hresult_error& error) {
+            startup::failure(decoder_ ? "d3d11va_convert" : "d3d11va_initialization",
+                             error.code(), gpu_.device.Get());
+        } catch (...) {
+            // FFmpeg errors can hide a removed device behind AVERROR.
+            const auto hr = gpu_.device->GetDeviceRemovedReason();
+            if (FAILED(hr))
+                startup::failure("decoder_device_removed", hr, gpu_.device.Get());
+            else
+                startup::failure("d3d11va_decode", E_FAIL, gpu_.device.Get());
         }
+        if (slot)
+            busy_[*slot] = false;
         return 0;
     }
 
     Device gpu_;
     unsigned fps_;
     HANDLE ready_;
+    std::atomic_uint dropped_ = 0;
     std::array<std::atomic_bool, HardwareDecoder::output_slots> busy_{};
     std::optional<HardwareDecoder> decoder_;
 };

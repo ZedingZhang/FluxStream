@@ -4,6 +4,7 @@
 #include "capture/timing.h"
 
 #include <memory>
+#include <optional>
 #include <span>
 
 namespace flux {
@@ -20,10 +21,11 @@ public:
     HardwareDecoder(const Device& gpu, unsigned width, unsigned height, unsigned fps = 30);
     ~HardwareDecoder();
 
-    // Each destination is reused only on the next decode into that slot.
+    // With no free destination, pass nullopt to consume the picture and
+    // advance H.264 references without touching a leased BGRA texture.
     static constexpr unsigned output_slots = 4;
     ID3D11Texture2D* decode(std::span<const std::uint8_t> annexB, std::int64_t pts, bool idr,
-                           unsigned slot = 0);
+                           std::optional<unsigned> slot = 0);
     unsigned slice() const;
     unsigned array_size() const;
     Micros decoded_us() const;

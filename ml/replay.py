@@ -1,4 +1,4 @@
-"""W11 RTC replay. Score the sender bitstream only on pictures actually presented."""
+"""RTC replay. Measure sender bytes on the tape, score only pictures actually presented."""
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -13,7 +13,7 @@ import numpy as np
 
 from . import data, live
 from .final import timeline
-from .final_metrics import score_stream
+from .final_metrics import rate_pairs, score_stream
 from .render import Document, H, W
 from .tune import FFMPEG, MODEL, Recognizer, media, metrics, scoring
 
@@ -143,18 +143,24 @@ def roi_stats(rows, prefix=""):
                 tick_adoption=ratio("applied_ticks", "ticks"), tick_lost_fraction=ratio("lost_ticks", "correct_ticks"))
 
 
-def inspect(folder, mode, repeat, picks, labels):
+def measured_units(folder, encoded, budget):
+    """All AUs in the nominal 120 s window, including pictures the Viewer missed."""
+    if sum(r["bytes"] for r in encoded) != (folder/"ai.h264").stat().st_size:
+        raise ValueError("Bitstream length disagrees with encoded.csv")
+    sent = [r for r in encoded if FIRST <= r["frame"] < AFTER]
+    if not sent or any(r["budget_bps"] != budget for r in sent):
+        raise ValueError("Replay budget changed during measurement")
+    return sent
+
+
+def traces(folder, mode, budget):
     tape, encoded, viewer, rows = [live.records(folder / f"{name}.csv")
                                    for name in ("tape", "encoded", "viewer", "ai")]
     finished = data.read(folder / "finished.json")
     if finished["mode"] != mode or finished["presented"] != len(viewer):
         raise ValueError(f"Replay mode or presentation count differs from Viewer shutdown: {folder.name}")
     source, shown, duplicates = join(tape, encoded, viewer)
-    if sum(r["bytes"] for r in encoded) != (folder/"ai.h264").stat().st_size:
-        raise ValueError("Bitstream length disagrees with encoded.csv")
-    sent = [r for r in encoded if FIRST <= r["frame"] < AFTER]
-    if not sent or any(r["budget_bps"] != TARGET for r in sent):
-        raise ValueError("Replay requires the 2 Mbps budget throughout measurement")
+    sent = measured_units(folder, encoded, budget)
     if [r["frame"] for r in rows] != [r["frame"] for r in encoded]:
         raise ValueError("Unmatched AI log")
     window = [r for r in rows if FIRST <= r["frame"] < AFTER]
@@ -163,6 +169,11 @@ def inspect(folder, mode, repeat, picks, labels):
     elif any(r["reason"] != "disabled" or not r["revision"] % 2 or r["start"] or r["pending"] for r in window):
         raise ValueError("Expected F7-disabled control throughout measurement")
     maps = np.memmap(folder/"ai.qp", dtype=np.int8, mode="r").reshape(len(rows), 68, 120)
+    return source, shown, duplicates, encoded, sent, rows, maps
+
+
+def inspect(folder, mode, repeat, picks, labels):
+    source, shown, duplicates, encoded, sent, rows, maps = traces(folder, mode, TARGET)
     p95, frozen, exposure = display_grid(source, shown)
     counts = alignment(rows, maps, labels, exposure)
     visible = {i-LEAD for i in shown if FIRST <= i < AFTER}
@@ -186,6 +197,17 @@ def verify_markers(strips, ids):
     bad = np.flatnonzero(words != [metrics.marker(i, 0) for i in ids])
     if len(bad):
         raise ValueError(f"Wrong pixel ID, epoch or CRC at content {ids[bad[0]]}")
+
+
+def verify_recording(path, ids):
+    """Read only the marker strips from a software decode of the recorded synthetic tape."""
+    raw = subprocess.check_output([
+        FFMPEG, "-nostdin", "-v", "error", "-xerror", "-err_detect", "explode",
+        "-hwaccel", "none", "-threads", "3", "-framerate", "30", "-i", path,
+        "-vf", "extractplanes=y,crop=288:8:0:0", "-fps_mode", "passthrough",
+        "-frames:v", str(len(ids)+1), "-pix_fmt", "gray", "-f", "rawvideo", "-"
+    ], timeout=300)
+    verify_markers(np.frombuffer(raw, np.uint8).reshape(-1, 8, 288), ids)
 
 
 def score(quality, folder, ids, samples, recognizer):
@@ -216,8 +238,19 @@ def score(quality, folder, ids, samples, recognizer):
         return result
 
 
+def pairs(trials):
+    """Apply both 3% checks to each repeat, independent of the requested cap."""
+    methods = [dict(target=TARGET, method=t["mode"], repeat=t["repeat"], actual_bps=t["actual_bps"])
+               for t in trials]
+    if len(methods) != 6:
+        raise ValueError("Expected three off/apply pairs")
+    for p in rate_pairs(methods, TARGET, MODES, 3, .03):
+        yield dict(repeat=p["repeat"], off_bps=p["left_bps"], apply_bps=p["right_bps"],
+                   gap=p["gap"], on_target=p["on_target"], comparable=p["comparable"])
+
+
 def summarize(trials, scores):
-    summary, motion, pairs = [], [], []
+    summary, motion = [], []
     for mode in MODES:
         group = [r for r in trials if r["mode"] == mode]
         if sorted(r["repeat"] for r in group) != [1, 2, 3]:
@@ -234,13 +267,8 @@ def summarize(trials, scores):
             stats = scoring.aggregate(subset) if subset else dict(
                 samples=0, characters=0, errors=0, critical=0, critical_errors=0, cer=None, ssim=None, text_mse=None)
             motion.append(dict(mode=mode, motion=kind, **roi_stats(group, prefix=kind+"_"), **stats))
-    for repeat in range(1, 4):
-        rates = {r["mode"]: r["actual_bps"] for r in trials if r["repeat"] == repeat}
-        gap = metrics.rate_gap(list(rates.values()))
-        on_target = max(abs(r/TARGET-1) for r in rates.values()) <= .03+1e-12
-        pairs.append(dict(repeat=repeat, off_bps=rates["off"], apply_bps=rates["apply"], gap=gap,
-                          on_target=on_target, comparable=on_target and gap <= .03+1e-12))
-    return dict(trials=trials, summary=summary, motion=motion, pairs=pairs, comparable=all(p["comparable"] for p in pairs))
+    checks = list(pairs(trials))
+    return dict(trials=trials, summary=summary, motion=motion, pairs=checks, comparable=all(p["comparable"] for p in checks))
 
 
 def run(root):

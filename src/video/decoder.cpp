@@ -177,7 +177,6 @@ struct HardwareDecoder::State {
         stream.InputFrameOrField = count;
         stream.pInputSurface = inputs[slice].Get();
         check_hresult(context->VideoProcessorBlt(processor.Get(), dst.target.Get(), count, 1, &stream));
-        ++count;
     }
 };
 
@@ -200,12 +199,12 @@ unsigned HardwareDecoder::array_size() const { return static_cast<unsigned>(stat
 Micros HardwareDecoder::decoded_us() const { return state_->decoded; }
 
 ID3D11Texture2D* HardwareDecoder::decode(std::span<const std::uint8_t> annexB, std::int64_t pts, bool idr,
-                                          unsigned slot)
+                                          std::optional<unsigned> slot)
 {
     auto& s = *state_;
     if (s.thread != GetCurrentThreadId())
         throw std::logic_error("Decode on the D3D11 owner thread");
-    auto& dst = s.destinations.at(slot);
+    auto* dst = slot ? &s.destinations.at(*slot) : nullptr;
     if (pts < 0 || annexB.empty() || annexB.size() > std::numeric_limits<int>::max() - AV_INPUT_BUFFER_PADDING_SIZE)
         throw std::invalid_argument("Invalid H.264 packet length or timestamp");
     const auto nals = nal_types(annexB);
@@ -235,11 +234,13 @@ ID3D11Texture2D* HardwareDecoder::decode(std::span<const std::uint8_t> annexB, s
         throw std::runtime_error("Expected BT.709 limited-range H.264");
     if (!s.count)
         startup::mark("first_decode", {}, s.decoded);
-    s.convert(dst);
+    if (dst)
+        s.convert(*dst);
+    ++s.count;
     // Both decode and blit use the same immediate context. Return the slice to
     // FFmpeg only after the blit into our separate BGRA texture has been issued.
     av_frame_unref(s.frame);
-    return dst.output.Get();
+    return dst ? dst->output.Get() : nullptr;
 }
 
 } // namespace flux

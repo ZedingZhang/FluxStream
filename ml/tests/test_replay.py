@@ -1,10 +1,11 @@
 """Synthetic RTC traces only. No model, GPU or holdout rendering is needed."""
 from collections import Counter
+import csv
 
 import numpy as np
 import pytest
 
-from ml import data, replay
+from ml import data, reading_replay, replay
 from ml.replay import AFTER, FIRST, FRAMES, LEAD, TARGET, WARM, media, metrics
 
 
@@ -20,6 +21,52 @@ def traces():
                           present_us=start+50, returned_us=start+60))
     shown[2] = dict(shown[1], present_us=shown[2]["present_us"], returned_us=shown[2]["returned_us"])
     return tape, encoded, shown
+
+
+def test_w11_actual_byte_rates_must_fail_both_independent_checks():
+    with (data.ROOT/"docs/samples/quality-final-replay.csv").open(encoding="utf-8-sig") as source:
+        trials = [dict(mode=r["mode"], repeat=int(r["repeat"]), actual_bps=float(r["actual_bps"]))
+                  for r in csv.DictReader(source)]
+    result = reading_replay.summarize(trials, set(range(376)), set(range(380)))
+    assert result["sample_coverage"] > .98
+    assert not result["comparable"]
+    assert all(not p["on_target"] for p in result["pairs"])
+    assert result["pairs"][0]["gap"] == pytest.approx(.0308, abs=.00005)
+    assert "r1:pair_gap" in result["reasons"]
+    assert "r2:outside_target" in result["reasons"]
+
+
+@pytest.mark.parametrize("off,apply,shared,expected", [
+    (1_940_000, 1_998_200, 373, []),  # Inclusive lower boundary and 3% at the lower bitrate.
+    (2_060_000, 2_000_000, 380, []),
+    (1_939_999, 1_940_000, 380, ["r2:outside_target"]),
+    (2_060_001, 2_060_000, 380, ["r2:outside_target"]),
+    (1_940_000, 1_998_201, 380, ["r2:pair_gap"]),
+    (2_000_000, 2_000_000, 372, ["common_samples_below_98pct"]),
+])
+def test_pair_gates_are_per_round_and_use_shared_samples(off, apply, shared, expected):
+    trials = [dict(mode=m, repeat=i, actual_bps=rate if i == 2 else TARGET)
+              for m, rate in (("off", off), ("apply", apply)) for i in (1, 2, 3)]
+    result = reading_replay.summarize(trials, set(range(shared)), set(range(380)))
+    assert result["reasons"] == expected
+    assert result["comparable"] == (not expected)
+    assert result["missing_samples"] == list(range(shared, 380))
+    with pytest.raises(ValueError):
+        list(replay.pairs(trials[:-1]+[trials[0]]))
+
+
+def test_sender_bytes_include_unpresented_pictures_but_not_warmup(tmp_path):
+    tape, encoded, viewer = traces()
+    (tmp_path/"ai.h264").write_bytes(bytes(400))
+    assert len(replay.join(tape, encoded, viewer)[1]) == 3
+    window = replay.measured_units(tmp_path, encoded, TARGET)
+    assert [r["frame"] for r in window] == [FIRST, FIRST+3, FIRST+4]
+    encoded[-1]["budget_bps"] += 1
+    with pytest.raises(ValueError, match="budget"):
+        replay.measured_units(tmp_path, encoded, TARGET)
+    encoded[-1]["bytes"] -= 1
+    with pytest.raises(ValueError, match="length"):
+        replay.measured_units(tmp_path, encoded, TARGET)
 
 
 def test_join_sparse_ids_and_first_presentation():

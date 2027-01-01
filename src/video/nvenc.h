@@ -17,6 +17,7 @@ struct EncoderConfig {
     bool qpMap = false, async = true, bgra = false;
     unsigned level = 0; // H.264 level_idc, zero selects automatically.
     bool spatialAq = false;
+    unsigned vbvFrames = 2; // Only the diagnostic step experiment requests one frame.
 };
 
 struct AccessUnit {

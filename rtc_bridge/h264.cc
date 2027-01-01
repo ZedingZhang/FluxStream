@@ -250,6 +250,14 @@ public:
             FrDecoded surface{};
             const auto status = backend.decode_native(backend.context, image.data(), size, image.RtpTimestamp(),
                                                        image.IsKey(), &surface);
+            if (status == FR_DECODE_NO_OUTPUT) {
+                // The decoder consumed this reference picture. No buffer
+                // reached the sink, and the next delta is still decodable.
+                ++stream->frames;
+                if (image.IsKey())
+                    ++stream->idrs;
+                return WEBRTC_VIDEO_CODEC_NO_OUTPUT;
+            }
             if (status != 1)
                 return fail(status == FR_REPORT_IO ? "report_io" : "d3d11va_decode_failed");
             if (!surface.texture) {

@@ -29,10 +29,10 @@ bool valid_bitrate(unsigned bitrate)
     return bitrate && bitrate <= 2'000'000'000;
 }
 
-void set_bitrate(NV_ENC_RC_PARAMS& rc, unsigned bitrate, unsigned fps)
+void set_bitrate(NV_ENC_RC_PARAMS& rc, unsigned bitrate, const EncoderConfig& config)
 {
     rc.averageBitRate = rc.maxBitRate = bitrate;
-    rc.vbvBufferSize = rc.vbvInitialDelay = 2 * bitrate / fps;
+    rc.vbvBufferSize = rc.vbvInitialDelay = config.vbvFrames * bitrate / config.fps;
 }
 
 struct Slot {
@@ -137,7 +137,8 @@ void NvEncoder::State::check(NVENCSTATUS status, const char* action)
 void NvEncoder::State::open()
 {
     if (!gpu.device || !gpu.context || !config.width || !config.height || (config.width | config.height) % 2 ||
-        !config.fps || config.fps > 1000 || !valid_bitrate(config.bitrate))
+        !config.fps || config.fps > 1000 || !valid_bitrate(config.bitrate) ||
+        (config.vbvFrames != 1 && config.vbvFrames != 2))
         throw std::invalid_argument("Invalid D3D11 encoder configuration");
     if (config.spatialAq && config.qpMap)
         throw std::invalid_argument("Spatial AQ and custom QP maps are separate encoder modes");
@@ -224,7 +225,7 @@ void NvEncoder::State::query_caps(unsigned driver)
         has(NV_ENC_BUFFER_FORMAT_NV12), has(NV_ENC_BUFFER_FORMAT_ARGB), async, maxWidth, maxHeight,
         config.async, ring.count, config.bgra ? "ARGB" : "NV12", config.qpMap, config.bitrate,
         config.spatialAq, config.spatialAq ? aqStrength : 0,
-        config.fps, 2 * config.bitrate / config.fps, 2 * config.fps, dynamicBitrate, config.level);
+        config.fps, config.vbvFrames * config.bitrate / config.fps, 2 * config.fps, dynamicBitrate, config.level);
 }
 
 void NvEncoder::State::init_encoder()
@@ -241,7 +242,7 @@ void NvEncoder::State::init_encoder()
     params.frameFieldMode = NV_ENC_PARAMS_FRAME_FIELD_MODE_FRAME;
     auto& rc = params.rcParams;
     rc.rateControlMode = NV_ENC_PARAMS_RC_CBR;
-    set_bitrate(rc, config.bitrate, config.fps);
+    set_bitrate(rc, config.bitrate, config);
     rc.enableAQ = config.spatialAq;
     rc.aqStrength = config.spatialAq ? aqStrength : 0;
     rc.enableTemporalAQ = rc.enableLookahead = 0;
@@ -366,7 +367,7 @@ void NvEncoder::reconfigure(unsigned bitrate)
         throw std::runtime_error("NVENC dynamic bitrate change unsupported");
 
     auto next = s.encodeConfig;
-    set_bitrate(next.rcParams, bitrate, s.config.fps);
+    set_bitrate(next.rcParams, bitrate, s.config);
     NV_ENC_RECONFIGURE_PARAMS change{};
     change.version = NV_ENC_RECONFIGURE_PARAMS_VER;
     change.reInitEncodeParams = s.init;

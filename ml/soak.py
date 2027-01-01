@@ -28,17 +28,17 @@ def require(row, **values):
             raise ValueError(f"Unexpected {key} in soak evidence")
 
 
-def evidence(folder, run, local, version):
+def evidence(folder, run, local, version, *, fps=FPS):
     """Check both final reports. Do not copy endpoints or arbitrary run metadata."""
     tx, rx, caps = (read(folder/name) for name in ("host.json", "viewer.json", "nvenc.json"))
-    require(caps, h264=True, input_format="NV12", bitrate=BUDGET, fps=FPS, requested_level=42,
+    require(caps, h264=True, input_format="NV12", bitrate=BUDGET, fps=fps, requested_level=42 if fps == 60 else 40,
             slots=4, qp_map=True)
     if run["peer_reason"] not in ("peer_close", "signaling_closed", "peer_disconnected"):
         raise ValueError("Unclean peer shutdown")
     for report, role, codec, fmt in ((tx, "host", "NVENC", "NV12"), (rx, "viewer", "D3D11VA", "AV_PIX_FMT_D3D11")):
         require(report, role=role, transport="webrtc", state="disconnected",
                 reason="local_close" if local == role else run["peer_reason"],
-                codec="H264", width=1920, height=1080, target_fps=FPS, profile_level_id="64002a",
+                codec="H264", width=1920, height=1080, target_fps=fps, profile_level_id="64002a" if fps == 60 else "640028",
                 packetization_mode=1, implementation=codec, format=fmt, dtls_srtp=True,
                 channel_open=True, control_ok=True, motion_open=True, messages_sent=1, messages_received=1,
                 to_i420=0, scaled=0, cpu_frame_readbacks=0, cpu_frame_bytes=0, leased=0)

@@ -1,7 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [ValidateSet('doctor', 'capture', 'encoder-probe', 'qp-check', 'local-video', 'rtc-smoke', 'rate-step', 'rtc-gpu', 'rtc-interaction', 'recovery', 'ai-overload', 'quality-baseline', 'quality-final', 'soak', 'startup-matrix', 'reference-check')] [string]$Case = 'doctor',
+    [ValidateSet('doctor', 'capture', 'encoder-probe', 'qp-check', 'local-video', 'rtc-smoke', 'rate-step', 'rtc-gpu', 'rtc-interaction', 'recovery', 'ai-overload', 'quality-baseline', 'quality-final', 'soak', 'startup-matrix', 'reference-check', 'reading-replay')] [string]$Case = 'doctor',
     [ValidateRange(15, 600)] [int]$Seconds = 180,
     [ValidateRange(10, 120)] [int]$ResizeCount = 10,
     [uint32]$Seed = 1337,
@@ -180,7 +180,7 @@ if ($Case -eq 'rtc-gpu') {
     }
     if (!$PSBoundParameters.ContainsKey('Seconds')) { $Seconds = 30 }
 }
-if ($Case -in 'rtc-smoke','rate-step','rtc-interaction','recovery','ai-overload','quality-baseline','quality-final','soak','startup-matrix','reference-check' -and ($PSBoundParameters.ContainsKey('ResizeCount') -or
+if ($Case -in 'rtc-smoke','rate-step','rtc-interaction','recovery','ai-overload','quality-baseline','quality-final','soak','startup-matrix','reference-check','reading-replay' -and ($PSBoundParameters.ContainsKey('ResizeCount') -or
     $PSBoundParameters.ContainsKey('Seconds') -or $PSBoundParameters.ContainsKey('Seed'))) {
     throw "$Case uses a fixed sequence. Omit -Seconds, -ResizeCount and -Seed."
 }
@@ -223,17 +223,19 @@ if (Test-Path -LiteralPath "$build/CMakeCache.txt") {
 $dependencies = Get-Content -LiteralPath "$root/deps.lock.json" -Raw | ConvertFrom-Json
 $videoBin = "$root/out/tools/ffmpeg-$($dependencies.ffmpeg.version)-essentials_build/bin"
 $qualityPython = ''
-if ($Case -in 'quality-final','soak','startup-matrix') {
+if ($Case -in 'quality-final','soak','startup-matrix','reading-replay') {
     $qualityPython = if ($env:FLUXSTREAM_PYTHON) { (Resolve-Path -LiteralPath $env:FLUXSTREAM_PYTHON).Path }
         elseif (Test-Path "$root/.venv/Scripts/python.exe") { "$root/.venv/Scripts/python.exe" }
         elseif (Test-Path "$root/out/tools/ml/venv/Scripts/python.exe") { "$root/out/tools/ml/venv/Scripts/python.exe" }
-        elseif ($Case -eq 'quality-final') { throw 'Set FLUXSTREAM_PYTHON to the project ML environment.' }
+        elseif ($Case -in 'quality-final','reading-replay') { throw 'Set FLUXSTREAM_PYTHON to the project ML environment.' }
         else { '' } # The soak and startup verifiers can also run with system Python.
 }
 if ($Case -in 'quality-baseline','quality-final') {
     if ($Case -eq 'quality-baseline') { $qualityPython = "$root/out/tools/quality/python/python.exe" }
     & "$PSScriptRoot/setup-quality.ps1"
-    if (!(Test-Path -LiteralPath "$videoBin/ffmpeg.exe")) { & "$PSScriptRoot/setup-video.ps1" }
+}
+if ($Case -in 'quality-baseline','quality-final','reading-replay' -and !(Test-Path -LiteralPath "$videoBin/ffmpeg.exe")) {
+    & "$PSScriptRoot/setup-video.ps1"
 }
 $tools = [ordered]@{
     msvc   = Get-LabTool cl $cache['CMAKE_CXX_COMPILER']
@@ -272,7 +274,7 @@ $manifest = [ordered]@{
     gpu = $gpu; fonts = @(Get-LabFonts); tools = $tools
     dependencies = $dependencies
 }
-if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction','recovery','ai-overload','quality-final','soak','startup-matrix') {
+if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction','recovery','ai-overload','quality-final','soak','startup-matrix','reading-replay') {
     $bridge = Join-Path $build 'flux_rtc.dll'
     if ($cache['FLUXSTREAM_RTC'] -ne 'ON' -or !(Test-Path -LiteralPath $bridge) -or !$manifest.viewer_sha256) {
         throw 'Rebuild Host and Viewer with FLUXSTREAM_RTC enabled.'
@@ -286,7 +288,7 @@ if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction','recovery','ai
     $tools.clang = @{ version = $dependencies.webrtc_sdk.clang_version }
     foreach ($tool in $tools.Values) { if ($tool) { $tool.Remove('path') } }
 }
-if ($Case -in 'recovery','ai-overload','quality-final','soak','startup-matrix') {
+if ($Case -in 'recovery','ai-overload','quality-final','soak','startup-matrix','reading-replay') {
     $plan = "$root/out/models/text-roi-v1/text-roi.plan"
     $plugin = "$build/ai/flux_ai.dll"
     if ($cache['FLUXSTREAM_TENSORRT'] -ne 'ON' -or !(Test-Path $plan) -or !(Test-Path $plugin)) {
@@ -299,19 +301,27 @@ if ($Case -eq 'quality-baseline') {
     $manifest.trials = 3
     foreach ($tool in $tools.Values) { if ($tool) { $tool.Remove('path') } }
 }
-if ($Case -in 'recovery','quality-final','soak','startup-matrix') {
+if ($Case -in 'recovery','quality-final','soak','startup-matrix','reading-replay') {
     $model = Get-Content -Raw "$root/out/models/text-roi-v1/metrics.json" | ConvertFrom-Json
     if (!$model.passed -or $manifest.plan_sha256 -ne $model.sha256.'text-roi.plan') { throw 'Unexpected TensorRT plan' }
 }
-if ($Case -in 'recovery','ai-overload','rtc-interaction','soak','startup-matrix') {
+if ($Case -in 'recovery','ai-overload','rtc-interaction','soak','startup-matrix','reading-replay') {
     . "$PSScriptRoot/startup-matrix.ps1"
     if ($Case -eq 'startup-matrix') { Set-StartupManifest }
 }
-if ($Case -in 'quality-final','soak') {
+if ($Case -in 'quality-final','soak','reading-replay') {
     $manifest.warmup_seconds = 30
     if ($Case -eq 'soak') { $manifest.gpu_sample_clock = 'receipt_qpc' }
     $manifest.live = if ($Case -eq 'soak') {
         @{ fps = 60; budget_mbps = 8; ai = 'apply'; reconnect_seconds = 8 }
+    } elseif ($Case -eq 'reading-replay') {
+        $replayExe = "$build/quality_replay.exe"
+        $manifest.replay_sha256 = (Get-FileHash -LiteralPath $replayExe).Hash
+        $manifest.trials = 3
+        $manifest.seconds = 120
+        $manifest.reading = @{ split = 'dev'; fps = 30; lead = 180; warm = 900; frames = 3600; samples = 380
+                               budget_bps = 2000000; modes = @('off','apply'); calibration_limit = 8 }
+        @{ fps = 60; ai = 'apply'; baseline_seconds = 120; step_mbps = @(8,2,4); step_seconds = 8; vbv_frames = @(2,1) }
     } else {
         @{ fps = @(30,60); budget_mbps = @(2,8); modes = @('off','observe','apply'); step_mbps = @(8,2,4); step_seconds = 8 }
     }
@@ -329,10 +339,10 @@ if ($Resume) {
     $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$runDir/manifest.json" -Encoding utf8
 }
 Write-Host "GPU: $($gpu | ConvertTo-Json -Compress)"
-if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction','recovery','ai-overload','quality-final','soak','startup-matrix') {
+if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction','recovery','ai-overload','quality-final','soak','startup-matrix','reading-replay') {
     . "$PSScriptRoot/local-video.ps1"
     . "$PSScriptRoot/rtc-smoke.ps1"
-    if ($Case -in 'rtc-gpu','rtc-interaction','recovery','ai-overload','quality-final','soak','startup-matrix') {
+    if ($Case -in 'rtc-gpu','rtc-interaction','recovery','ai-overload','quality-final','soak','startup-matrix','reading-replay') {
         if (!$gpu.wgc_supported -or !$gpu.d3d11va_h264_nv12) { throw 'WGC or D3D11 H.264 NV12 unavailable' }
     }
     if ($Case -eq 'startup-matrix') {
@@ -344,12 +354,18 @@ if ($Case -in 'rtc-smoke','rate-step','rtc-gpu','rtc-interaction','recovery','ai
         . "$PSScriptRoot/soak.ps1"
         Push-Location $root
         try { Invoke-Soak $reportPython } finally { Pop-Location }
-    } elseif ($Case -eq 'quality-final') {
+    } elseif ($Case -in 'quality-final','reading-replay') {
         . "$PSScriptRoot/rate-step.ps1"
         . "$PSScriptRoot/rtc-gpu.ps1"
         . "$PSScriptRoot/quality-final.ps1"
         Push-Location $root
-        try { Invoke-FinalBenchmark } finally { Pop-Location }
+        try {
+            if ($Case -eq 'reading-replay') {
+                . "$PSScriptRoot/quality-replay.ps1"
+                . "$PSScriptRoot/reading-replay.ps1"
+                Invoke-ReadingReplay
+            } else { Invoke-FinalBenchmark }
+        } finally { Pop-Location }
     } elseif ($Case -eq 'recovery') {
         . "$PSScriptRoot/rtc-interaction.ps1"
         . "$PSScriptRoot/reconnect.ps1"
