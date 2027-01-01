@@ -1,0 +1,194 @@
+[
+  {
+    "number": 1,
+    "document": "dev-still-0006",
+    "category": "cad",
+    "motion": "still",
+    "frame": 0,
+    "line": 0,
+    "box": [
+      1570,
+      51,
+      1662,
+      60
+    ],
+    "truth": "Width 101.97 mm",
+    "prediction": "Width101.97 mm"
+  },
+  {
+    "number": 2,
+    "document": "dev-still-0014",
+    "category": "cad",
+    "motion": "still",
+    "frame": 0,
+    "line": 3,
+    "box": [
+      602,
+      510,
+      751,
+      524
+    ],
+    "truth": "Width 103.74 mm",
+    "prediction": "Width103.74mm"
+  },
+  {
+    "number": 3,
+    "document": "dev-still-0018",
+    "category": "cad",
+    "motion": "still",
+    "frame": 0,
+    "line": 4,
+    "box": [
+      634,
+      647,
+      726,
+      661
+    ],
+    "truth": "X -104.508",
+    "prediction": "X-104.508"
+  },
+  {
+    "number": 4,
+    "document": "dev-still-0000",
+    "category": "zh",
+    "motion": "still",
+    "frame": 0,
+    "line": 0,
+    "box": [
+      54,
+      60,
+      310,
+      76
+    ],
+    "truth": "维修单100856已分配至南区值班组",
+    "prediction": "维修单100856已分配至南区值班组"
+  },
+  {
+    "number": 5,
+    "document": "dev-still-0004",
+    "category": "zh",
+    "motion": "still",
+    "frame": 0,
+    "line": 0,
+    "box": [
+      54,
+      43,
+      340,
+      60
+    ],
+    "truth": "维修单101433已分配至实验室值班组",
+    "prediction": "维修单101433已分配至实验室值班组"
+  },
+  {
+    "number": 6,
+    "document": "dev-still-0008",
+    "category": "zh",
+    "motion": "still",
+    "frame": 0,
+    "line": 0,
+    "box": [
+      1294,
+      24,
+      1580,
+      41
+    ],
+    "truth": "维修单102146已分配至实验室值班组",
+    "prediction": "维修单102146已分配至实验室值班组"
+  },
+  {
+    "number": 7,
+    "document": "dev-still-0001",
+    "category": "code",
+    "motion": "still",
+    "frame": 0,
+    "line": 6,
+    "box": [
+      64,
+      846,
+      286,
+      861
+    ],
+    "truth": "lens[100].focus = -26.81;",
+    "prediction": "lens[100] .focus = -26.81;"
+  },
+  {
+    "number": 8,
+    "document": "dev-still-0005",
+    "category": "code",
+    "motion": "still",
+    "frame": 0,
+    "line": 6,
+    "box": [
+      706,
+      872,
+      952,
+      889
+    ],
+    "truth": "lens[101].shift = -43.00;",
+    "prediction": "lens[101] .shift = -43.00;"
+  },
+  {
+    "number": 9,
+    "document": "dev-still-0013",
+    "category": "code",
+    "motion": "still",
+    "frame": 0,
+    "line": 2,
+    "box": [
+      788,
+      298,
+      977,
+      312
+    ],
+    "truth": "lens[103].tilt = -16.86;",
+    "prediction": "lens[103] .tilt = -16.86;"
+  },
+  {
+    "number": 10,
+    "document": "dev-still-0003",
+    "category": "mixed",
+    "motion": "still",
+    "frame": 0,
+    "line": 1,
+    "box": [
+      1011,
+      219,
+      1228,
+      239
+    ],
+    "truth": "站点100 风速 38.1 m/s",
+    "prediction": "站点100风速 38.1 m/s"
+  },
+  {
+    "number": 11,
+    "document": "dev-still-0007",
+    "category": "mixed",
+    "motion": "still",
+    "frame": 0,
+    "line": 2,
+    "box": [
+      1422,
+      373,
+      1621,
+      392
+    ],
+    "truth": "站点101 风速 81.2 m/s",
+    "prediction": "站点101 风速81.2 m/s"
+  },
+  {
+    "number": 12,
+    "document": "dev-still-0011",
+    "category": "mixed",
+    "motion": "still",
+    "frame": 0,
+    "line": 1,
+    "box": [
+      462,
+      307,
+      640,
+      325
+    ],
+    "truth": "站点102 风速 61.2 m/s",
+    "prediction": "站点102风速61.2 m/s"
+  }
+]

@@ -1,7 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [ValidateSet('doctor', 'capture', 'encoder-probe', 'qp-check', 'local-video', 'rtc-smoke', 'rate-step', 'rtc-gpu', 'rtc-interaction', 'recovery', 'ai-overload', 'quality-baseline', 'quality-final', 'soak', 'startup-matrix')] [string]$Case = 'doctor',
+    [ValidateSet('doctor', 'capture', 'encoder-probe', 'qp-check', 'local-video', 'rtc-smoke', 'rate-step', 'rtc-gpu', 'rtc-interaction', 'recovery', 'ai-overload', 'quality-baseline', 'quality-final', 'soak', 'startup-matrix', 'reference-check')] [string]$Case = 'doctor',
     [ValidateRange(15, 600)] [int]$Seconds = 180,
     [ValidateRange(10, 120)] [int]$ResizeCount = 10,
     [uint32]$Seed = 1337,
@@ -171,7 +171,7 @@ function Test-LabCapture([string]$Directory) {
     Write-Host "Capture passed: $($rows.Count) frames in $elapsed s, $($metrics.fps) fps, $Directory/preview.png"
 }
 
-if (!(Test-Path -LiteralPath $hostExe)) { throw "Build $preset first. Missing $hostExe" }
+if ($Case -ne 'reference-check' -and !(Test-Path -LiteralPath $hostExe)) { throw "Build $preset first. Missing $hostExe" }
 if ($Case -ne 'startup-matrix' -and $FirstAfterBoot) { throw '-FirstAfterBoot is only valid for startup-matrix.' }
 if ($Case -ne 'soak' -and $PSBoundParameters.ContainsKey('Minutes')) { throw '-Minutes is only valid for soak.' }
 if ($Case -eq 'rtc-gpu') {
@@ -180,7 +180,7 @@ if ($Case -eq 'rtc-gpu') {
     }
     if (!$PSBoundParameters.ContainsKey('Seconds')) { $Seconds = 30 }
 }
-if ($Case -in 'rtc-smoke','rate-step','rtc-interaction','recovery','ai-overload','quality-baseline','quality-final','soak','startup-matrix' -and ($PSBoundParameters.ContainsKey('ResizeCount') -or
+if ($Case -in 'rtc-smoke','rate-step','rtc-interaction','recovery','ai-overload','quality-baseline','quality-final','soak','startup-matrix','reference-check' -and ($PSBoundParameters.ContainsKey('ResizeCount') -or
     $PSBoundParameters.ContainsKey('Seconds') -or $PSBoundParameters.ContainsKey('Seed'))) {
     throw "$Case uses a fixed sequence. Omit -Seconds, -ResizeCount and -Seed."
 }
@@ -203,6 +203,15 @@ if ($Resume) {
     $runDir = (New-Item -ItemType Directory -Path "$root/runs/$runId").FullName
 }
 Write-Host "Run directory: $runDir"
+
+if ($Case -eq 'reference-check') {
+    # Use the pinned CPU runtime. Its isolated Python ignores PYTHONPATH and the working directory.
+    & "$PSScriptRoot/setup-quality.ps1"
+    $entry = "import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); runpy.run_module('ml.reference', run_name='__main__')"
+    & "$root/out/tools/quality/python/python.exe" -B -X utf8 -u -c $entry $root $runDir
+    if ($LASTEXITCODE) { throw "Reference check failed. See $runDir" }
+    return
+}
 
 # Inspect the build cache as data. Never source a machine-local environment script.
 $cache = @{}

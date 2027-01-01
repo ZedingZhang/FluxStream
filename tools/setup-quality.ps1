@@ -47,7 +47,7 @@ if ($install) {
     }
     @('python312.zip', '.', 'Lib/site-packages') | Set-Content -LiteralPath "$python/python312._pth" -Encoding ascii
 }
-& "$python/python.exe" -B -X utf8 -c 'import cv2, numpy, onnxruntime, PIL, sys; print("Quality tools:", sys.version.split()[0], "OpenCV", cv2.__version__, "NumPy", numpy.__version__, "Pillow", PIL.__version__, "ONNX Runtime", onnxruntime.__version__)'
+& "$python/python.exe" -B -X utf8 -c "import cv2, numpy, onnxruntime, PIL, sys; print('Quality tools:', sys.version.split()[0], 'OpenCV', cv2.__version__, 'NumPy', numpy.__version__, 'Pillow', PIL.__version__, 'ONNX Runtime', onnxruntime.__version__)"
 if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $model).Hash -ne $modelHash) {
     throw 'The pinned quality tools could not be loaded.'
 }

@@ -2,9 +2,11 @@
 
 Windows 低延迟远程桌面原型，首版在一台电脑上用两个进程演示。Host 只采集自绘的测试画布，经 NVENC 编码和 WebRTC 回环发送。Viewer 用 D3D11VA 解码。Host 授权后，Viewer 可以操作画布，控制范围不延伸到其他应用。
 
-[**观看 90 秒演示**](docs/media/fluxstream-demo.mp4) · [**第 14 周故障处理与重连**](docs/week-14.md) · [**第 13 周首帧实测**](docs/week-13.md) · [**第 12 周实测与复现**](docs/week-12.md) · [**30 分钟报告**](docs/samples/soak.html) · [**文字画质报告**](docs/samples/quality-final.html)
+[**观看 90 秒演示**](docs/media/fluxstream-demo.mp4) · [**第 15 周原图 OCR 校准**](docs/week-15.md) · [**第 14 周故障处理与重连**](docs/week-14.md) · [**第 13 周首帧实测**](docs/week-13.md) · [**第 12 周实测与复现**](docs/week-12.md) · [**30 分钟报告**](docs/samples/soak.html) · [**文字画质报告**](docs/samples/quality-final.html)
 
 [![FluxStream 本机双窗口演示，点击查看视频](docs/images/demo-preview.png)](docs/media/fluxstream-demo.mp4)
+
+**第 15 周修正开发集原图识别基线。** 在 4,960 行合成文字上，按图像空白分段后，原图字符错误率从 5.046% 降到 1.052%，四类均低于 6%。代码误加空格的问题仍在。验收集仅核对清单与指纹，尚未评价新一轮压缩画质。[同帧结果与限制](docs/week-15.md) · [盲读样例](docs/images/reference-blind.png)。
 
 **第 14 周区分文字增强故障和视频设备失效。** 模型缺失、损坏或加载超时时继续发送普通视频。设备失效时结束连接并清除控制权限。使用同名会话重开后，Host 需要重新按 `F8` 才能授权。本周短测重连时曾再次发生 GPU 挂起。隔离画布设备并将模型检查和加载移到首次编码完成后，两批独立复测各 40/40 首试出帧。最终构建四组首帧 p95 均低于 5 秒，20/20 AI 会话产生非空选区。挂起根因仍未确定。[异常行为表和复测记录](docs/week-14.md)
 
@@ -12,7 +14,7 @@ Windows 低延迟远程桌面原型，首版在一台电脑上用两个进程演
 
 **第 12 周完成打包和稳定性验证。** RTX 3060 开启 AI 连续运行 30 分钟，1080p60 回环平均呈现 59.74 个不同帧/s，采集到提交 p95 为 13.23 ms，两进程专用内存合计增长 2.44 MiB。保留了首次未出帧的连接失败。 在 GitHub 下载 MP4 或 HTML 后可离线打开。
 
-**AI 默认关闭。** 2 Mbps 冻结测试集上，普通编码和 AI 当帧的 OCR 字符错误率分别为 15.57% 和 7.35%。AI 组背景损失超标，原图 CAD 识别误差也超过上限。[结果与失败样例](docs/week-11.md)保留了这两项限制。
+**AI 默认关闭。** 第 11 周 2 Mbps 冻结测试集上，普通编码和 AI 当帧的 OCR 字符错误率分别为 15.57% 和 7.35%。AI 组背景损失超标，原图 CAD 识别误差也超过上限。[结果与失败样例](docs/week-11.md)保留了这两项限制。
 
 <details>
 <summary>查看第 7 至 11 周的实验记录</summary>
@@ -145,9 +147,17 @@ Viewer 等待 Host 最长约 10 秒。任意一端按 `Esc` 或关闭窗口后�
 & $py -m ml.report datasets/w09 runs/w09/model runs/w09/report --device cuda
 ```
 
-打开 `runs/w09/report/errors.png` 对照误检和漏检。需要在 2 Mbps 码流上选面积上限和 ΔQP 时，继续运行[离线 NVENC 实验](ml/README.md#在实际码流上选参)。独立测试集仅在最终评测时渲染。
+打开 `runs/w09/report/errors.png` 对照误检和漏检。需要在 2 Mbps 码流上选面积上限和 ΔQP 时，继续运行[离线 NVENC 实验](ml/README.md#在实际码流上选参)。第 11 周的测试集现已转为回归集。
 
-### 独立测试集与实时对照
+### 第 15 周开发集原图检查
+
+```powershell
+pwsh -NoProfile -File tools/lab.ps1 -Case reference-check
+```
+
+使用项目内的 CPU 识别环境，无需启动视频链路。依赖 Windows x64、PowerShell 7.2 和[与冻结版本一致的字体](presets/reading-v2-lock.json)。脚本会验证两份清单，仅对开发文档执行两次渲染和一次识别。先盲读输出目录的 `blind.png`，再通过 `key.json` 核对文字、空格与符号。[复现步骤](ml/README.md#第-15-周开发集原图-ocr) · [实测结果](docs/week-15.md)。
+
+### 第 11 周回归集与实时对照
 
 准备好[本机 TensorRT 引擎和 ML 环境](ml/README.md#导出和验证实时引擎)后，在仓库根目录使用 PowerShell 运行。整套实验会多次启动 Host 和 Viewer，并离线生成、编码和识别自绘文档。保持桌面会话可用，不要最小化测试窗口。建议留出 100 GiB 可用空间。
 

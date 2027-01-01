@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "seed": 150027,
+  "fps": 30,
+  "clip_seconds": 10,
+  "lines_per_sample": 8,
+  "selection_margin": [8, 5],
+  "dev": {
+    "layouts": 300,
+    "clips": 16,
+    "groups": [
+      ["zh", "repair-tickets", "service-orders", "simfang.ttf"],
+      ["code", "offset-editor", "lens-correction", "consola.ttf"],
+      ["cad", "slot-detail", "mounting-plate", "bahnschrift.ttf"],
+      ["mixed", "weather-stations", "remote-weather", "msyh.ttc"]
+    ]
+  },
+  "sealed": {
+    "layouts": 300,
+    "clips": 16,
+    "groups": [
+      ["zh", "receiving-queue", "dock-receipts", "SIMYOU.TTF"],
+      ["code", "filter-trace", "channel-delay", "lucon.ttf"],
+      ["cad", "shaft-end", "drive-shaft", "gadugi.ttf"],
+      ["mixed", "pump-monitors", "fluid-pressure", "Deng.ttf"]
+    ]
+  }
+}

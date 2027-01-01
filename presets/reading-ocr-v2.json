@@ -1,0 +1,15 @@
+{
+  "version": 2,
+  "corpus_sha256": "acbdaa3c7cb3b2c3189981878abb4a82dd9ca62375f758b0197c68c33b1b977d",
+  "onnxruntime": "1.22.1",
+  "limits_percent": {"total": 3, "category": 6},
+  "selected": "words",
+  "profiles": {
+    "control": {"padding": [4, 3], "width_percent": 100},
+    "tight": {"padding": [4, 1], "width_percent": 100},
+    "narrow": {"padding": [4, 3], "width_percent": 65},
+    "wide": {"padding": [4, 3], "width_percent": 115},
+    "wider": {"padding": [4, 3], "width_percent": 130},
+    "words": {"padding": [4, 3], "width_percent": 100, "split_words": true}
+  }
+}

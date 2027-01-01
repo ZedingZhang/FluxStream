@@ -21,6 +21,36 @@ def sharpen(y):
     return np.clip(cv2.addWeighted(y, 1.5, blur, -0.5, 0), 16, 235)
 
 
+def reference_errors(truth, prediction):
+    """Score every character, removing ASCII spaces only for the diagnostic counts."""
+    errors, count, critical_errors = edits(truth, prediction, trim=False)
+    no_space_errors, no_space_count, _ = edits(truth.replace(" ", ""), prediction.replace(" ", ""), trim=False)
+    space_only = errors > 0 and no_space_errors == 0
+    return dict(errors=errors, characters=count, critical_errors=critical_errors,
+                critical=sum(c in CRITICAL for c in truth),
+                no_space_errors=no_space_errors, no_space_characters=no_space_count,
+                space_only_lines=int(space_only),
+                missing_space_lines=int(space_only and count - len(prediction) == errors))
+
+
+def reference_crops(y, lines, padding):
+    """Pad half-open ink bounds without clipping or wrapping at image edges."""
+    if not isinstance(y, np.ndarray) or y.ndim != 2 or y.dtype != np.uint8:
+        raise ValueError("Expected a uint8 luma plane")
+    if (not isinstance(padding, (tuple, list)) or len(padding) != 2
+            or any(type(v) is not int or v < 0 for v in padding)):
+        raise ValueError("Expected two nonnegative integers for crop padding")
+    px, py = padding
+    h, w = y.shape
+    crops = []
+    for x0, y0, x1, y1, _ in lines:
+        if (any(type(v) is not int for v in (x0, y0, x1, y1))
+                or not (px <= x0 < x1 <= w - px and py <= y0 < y1 <= h - py)):
+            raise ValueError("Invalid or out-of-bounds reference crop")
+        crops.append(y[y0-py:y1+py, x0-px:x1+px])
+    return crops
+
+
 def measure(run, folder, samples, recognizer, *, stream=None, decoded=None, top=TOP):
     """Ground truth comes from the renderer, including the uncompressed control."""
     refs = run / "reference"

@@ -8,9 +8,10 @@ import numpy as np
 CRITICAL = ".-+±()[]{};<>0O1Il"
 
 
-def edits(truth, prediction):
+def edits(truth, prediction, *, trim=True):
     """Return S+D+I, reference length, and missed/substituted critical characters."""
-    truth, prediction = truth.strip(" "), prediction.strip(" ")
+    if trim:
+        truth, prediction = truth.strip(" "), prediction.strip(" ")
     if truth == prediction:
         return 0, len(truth), 0
     # Align on Unicode code points. Break equal-distance ties consistently

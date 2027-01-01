@@ -116,3 +116,22 @@ pwsh -NoProfile -File tools/setup-quality.ps1
 ## 冻结测试集与端到端评测
 
 第 11 周采用 `text-roi-v1` 的原始权重与选区参数，检查 [W09 测试清单](../presets/text-roi-test.csv)、字体、导出引擎和识别器的哈希。完整入口为 `pwsh -File tools/lab.ps1 -Case quality-final`，默认按环境变量 `FLUXSTREAM_PYTHON`、`.venv`、`out/tools/ml/venv` 的顺序选择解释器。运行后保留画质测试的中间码流和评分记录。已生成完整数据时可用 `& $py -m ml.final_report runs/<run_id>` 重新生成离线 HTML。[实验步骤与边界](../docs/week-11.md)说明不同组的输入、输出及比较条件。
+
+
+## 第 15 周开发集原图 OCR
+
+W11 测试集保留为回归集。新一轮校准只读[开发集](../presets/reading-v2-dev.csv)。准备 Windows x64、PowerShell 7.2 及以上版本和[锁定字体](../presets/reading-v2-lock.json)，在仓库根目录执行下列命令。
+
+```powershell
+pwsh -NoProfile -File tools/lab.ps1 -Case reference-check
+```
+
+该入口会调用 `tools/setup-quality.ps1`，直接使用固定的 CPU 版 ONNX Runtime 和 PP-OCRv4 模型。可以跳过 C++ 构建、FFmpeg、PyTorch、TensorRT 和 GPU 环境。每次运行在 `runs/` 下新建目录。先查看 `blind.png` 并独立抄录，再看 `key.json`。在 `errors.json` 中按 `index` 取四位补零的 `originals/0000.png` 一类文件。图像包含固定的原始上下文，未做 OCR 缩放。`report.md` 和 `scores.csv` 分列严格 CER 及去空格诊断，`manifest.json` 保存指纹和门槛判断。
+
+如需复现选参对照，可使用上面配置的 ML 解释器执行下列命令。它重复同一批开发帧的所有固定配置，耗时更长。检查程序始终采用[识别规则](../presets/reading-ocr-v2.json)预先指定的配置，不会按当次结果重新选择。
+
+```powershell
+& $py -B -X utf8 -u -m ml.reference "runs/reference-compare-$([guid]::NewGuid().ToString('N'))" --compare
+```
+
+清单或字体不匹配时请先核对文件与版本。保留原指纹和失败记录，避免重写已冻结的数据。[W15 记录](../docs/week-15.md)给出了同环境复测结果和误读样例。

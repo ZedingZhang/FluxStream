@@ -1,0 +1,131 @@
+{
+  "inputs": {
+    "python": "3.12.10",
+    "numpy": "2.2.6",
+    "opencv": "4.12.0",
+    "pillow": "11.3.0",
+    "sources": {
+      "presets/text-roi.json": "dac1e1bef6286099ad979e9c455ac2b9db76006862ca91cc3c70a29c6e7ce654",
+      "presets/text-roi-test.csv": "6115431850309be10c8bcf218cd9830e2091e51f59cfe0a9d27eca67931429de",
+      "presets/quality-baseline.json": "e70105051cc5d7a0ffc86ebac081982612ea822b66bb45e7a63f525086c1eda2",
+      "presets/reading-v2.json": "8520875ca1194c31f757b38fd356eee36a2e76fed865144184493656ce5ce478",
+      "ml/reading_manifest.py": "39775fcf9b722e1feda21250fbbd7543115f29f409e838e719bd1ad48e0da74c",
+      "ml/data.py": "eff058df281974d3fc74c7855ba0827f7dfb953bf0e05b670a801128b4a01de1",
+      "ml/render.py": "4fd5ed6e5b72118e0a50372f2b2fdd23403c6000e96a357452960e1346e9ed11",
+      "ml/reading.py": "dafe496dd0ef17d6050f1afea70b2a04048fbb3dbe0d31036ba91937d85919ca",
+      "tools/quality/scenes.py": "e69e39da1f8f22b1e86674cfc216eb44b1af02feff30f32a8b60c60408d4ac6b"
+    },
+    "fonts": {
+      "Deng.ttf": {
+        "family": "dengxian",
+        "sha256": "e051009b42b454352a90ae0c9b8adb58bbdbcd168768750b35bc3357510de141"
+      },
+      "SIMYOU.TTF": {
+        "family": "youyuan",
+        "sha256": "e4440e07e02fa6b5a8f497da52fcab0aa711b399d43ff28a2ba246c603363930"
+      },
+      "arial.ttf": {
+        "family": "arial",
+        "sha256": "edfbd22a3d088fc2f5d7c79b8c9c732df6dc878a60f0a80be0f92a3c7a634404"
+      },
+      "bahnschrift.ttf": {
+        "family": "bahnschrift",
+        "sha256": "eaad201da94cb323401fdb8cc760650803ddf8fd704cb9fa56317e6c69bc6fd6"
+      },
+      "calibri.ttf": {
+        "family": "calibri",
+        "sha256": "57e93ff143572bcc092c1f56202d43ddc07bb119aa104c6d7af163470fb551f6"
+      },
+      "consola.ttf": {
+        "family": "consolas",
+        "sha256": "cf00b507b3286870cc5064ebd0633c303f70b491a4af25eec2d32df413db0179"
+      },
+      "cour.ttf": {
+        "family": "courier new",
+        "sha256": "e4a66a0259718d0c8f4b6e14319b4803ced45afbddf3abba8b8c3e2006856206"
+      },
+      "gadugi.ttf": {
+        "family": "gadugi",
+        "sha256": "0ec2bdbfc2ba99d9fb05b6f7c511e7ab8b7c055e2d644570ad777455d6e9796d"
+      },
+      "georgia.ttf": {
+        "family": "georgia",
+        "sha256": "38dffcaf1fac89492f7c56c600a14daf36ae42f7c21985cd4134ae113124a58f"
+      },
+      "lucon.ttf": {
+        "family": "lucida console",
+        "sha256": "2ca2cfde263fa420e8d39420f075ee9ac80bc0794272c53ac4571a88f8a075a6"
+      },
+      "msyh.ttc": {
+        "family": "microsoft yahei",
+        "sha256": "d79c55e68b1131eea0cc1c47be4f572d964f28c682e143db2ad09c1e4cb07a3f"
+      },
+      "segoeui.ttf": {
+        "family": "segoe ui",
+        "sha256": "704eada12961a27fd271f7d3b09e2066520e758390c1776744eff430fee30f6e"
+      },
+      "simfang.ttf": {
+        "family": "fangsong",
+        "sha256": "fb8fd25dd5ffb09951f54d2038b7a44405659dcf7db059f502a34d62e4d689ee"
+      },
+      "simhei.ttf": {
+        "family": "simhei",
+        "sha256": "9b1959db3b3abeb7efdaec26edf7dfe871a6039de8d614af7248575207be629e"
+      },
+      "simkai.ttf": {
+        "family": "kaiti",
+        "sha256": "95b3e69321f4e55f6ecf36b29d1e31a0c1205acfde0117df6472a17494c3cbd2"
+      },
+      "simsun.ttc": {
+        "family": "simsun",
+        "sha256": "1526ac24375f51f6eb73bc2d3f8072dbe4a80a3a65217677c9d9a84f67dab2ab"
+      },
+      "tahoma.ttf": {
+        "family": "tahoma",
+        "sha256": "9af03d4ad44a3b413d92f7de48b94aa7cc8a1471a75d498406eae837f62ee1d1"
+      },
+      "times.ttf": {
+        "family": "times new roman",
+        "sha256": "0bf1b21b27b370039b60eca23d532c3fe3fb308750d8f13816db70a6cb666804"
+      },
+      "trebuc.ttf": {
+        "family": "trebuchet ms",
+        "sha256": "fe3e8bdd64c1c9f3b9cf5189d06510c80d72cec28e03d04bffc560f77eec58d1"
+      },
+      "verdana.ttf": {
+        "family": "verdana",
+        "sha256": "6a8481fe107ee547893c018b13dba291c2020bec3de5da6525d9ac09f6bc2105"
+      }
+    },
+    "reused_from_v1": {
+      "dev": [
+        "consolas",
+        "microsoft yahei"
+      ],
+      "sealed": [
+        "dengxian",
+        "lucida console"
+      ]
+    }
+  },
+  "audit": {
+    "v1": {
+      "unique_lines": 86520,
+      "unique_images": 2860
+    },
+    "dev": {
+      "sha256": "4d367ce7e6676634a4edc6c100a66b533cae09c2759a8accead90f8f512c718e",
+      "documents": 316,
+      "samples": 620,
+      "unique_lines": 16640,
+      "unique_images": 496
+    },
+    "sealed": {
+      "sha256": "7db8cf97a00e301cf74783eb31f013ef8a08542dd7337d4929e6bc494aa1d43f",
+      "documents": 316,
+      "samples": 620,
+      "unique_lines": 16904,
+      "unique_images": 496
+    }
+  }
+}
